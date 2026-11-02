@@ -5,24 +5,9 @@
   serial: 1
   any_errors_fatal: true
   pre_tasks:
-    - name: Discover whether the desired SSH port is already reachable
+    - name: Select the SSH connection port
       tags: [always]
-      ansible.builtin.wait_for:
-        host: "{{ ansible_host }}"
-        port: "{{ ssh_port }}"
-        timeout: 2
-        connect_timeout: 1
-        state: started
-      delegate_to: localhost
-      become: false
-      check_mode: false
-      register: ssh_target_probe
-      failed_when: false
-
-    - name: Select the current connection port
-      tags: [always]
-      ansible.builtin.set_fact:
-        ansible_port: "{{ ssh_port if ssh_target_probe.state | default('') == 'started' else ssh_bootstrap_port }}"
+      ansible.builtin.import_tasks: tasks/connection.yml
 
     - name: Gather server facts
       tags: [always]
@@ -31,6 +16,9 @@
   roles:
     - role: ssh_hardening
       tags: [ssh]
+    - role: user_scripts
+      become: false
+      tags: [scripts]
 
   post_tasks:
     - name: Read the host public key through the authenticated connection

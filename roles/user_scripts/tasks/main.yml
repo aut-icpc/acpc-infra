@@ -1,0 +1,29 @@
+- name: Discover the SSH user's home directory
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', user]
+  become: false
+
+- name: Create the user's scripts directory
+  ansible.builtin.file:
+    path: "{{ user_scripts_directory }}"
+    state: directory
+    mode: '0755'
+  become: false
+
+- name: Install the AUT Internet script
+  ansible.builtin.copy:
+    src: aut_internet.py
+    dest: "{{ user_scripts_directory }}/aut_internet.py"
+    mode: '0755'
+    validate: >-
+      /usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' %s
+  become: false
+
+- name: Verify the installed script starts without contacting the portal
+  ansible.builtin.command:
+    argv:
+      - "{{ user_scripts_directory }}/aut_internet.py"
+      - --help
+  become: false
+  changed_when: false
+  when: not ansible_check_mode

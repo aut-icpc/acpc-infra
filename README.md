@@ -23,6 +23,45 @@ If the key is encrypted, load it into an SSH agent before running Ansible.
 For the agent created during initial setup, prefix commands with
 `env SSH_AUTH_SOCK=/tmp/acm-ansible-agent.sock`.
 
+Ansible connects as `sshuser` using your configured `~/.ssh/moein` key (or the
+unlocked key in your local agent). This is your existing SSH identity, not a
+separate Ansible key. The private key stays on the controller. Root tasks use
+sudo separately through `become`; key authentication does not grant sudo access
+or replace the sudo password. User script deployment runs without sudo.
+
+## User scripts
+
+`roles/user_scripts/files/aut_internet.py` contains the supplied AUT Internet
+script, unchanged. The `user_scripts` role creates `~/scipts` (the requested
+spelling) and installs it as `~/scipts/aut_internet.py`, executable and owned by
+the SSH user (`sshuser`). The destination directory can be overridden with
+`user_scripts_directory`. Copy validation parses Python syntax without running
+the script, and a `--help` check verifies that the installed executable starts.
+Deployment does not contact AUT, prompt for AUT credentials, or
+change Internet sessions.
+
+The standalone playbook deploys to all five hosts without changing SSH settings
+or requiring a sudo password:
+
+```sh
+env SSH_AUTH_SOCK=/tmp/acm-ansible-agent.sock \
+  .venv/bin/ansible-playbook playbooks/scripts.yml --check --diff
+env SSH_AUTH_SOCK=/tmp/acm-ansible-agent.sock \
+  .venv/bin/ansible-playbook playbooks/scripts.yml
+```
+
+This role is also included in `playbooks/site.yml` with the `scripts` tag.
+To run the installed script yourself on a server:
+
+```sh
+ssh vm.acm1 '~/scipts/aut_internet.py --status'
+ssh -t vm.acm1 '~/scipts/aut_internet.py'
+```
+
+`--status` checks the portal; interactive mode can switch accounts when you
+confirm and enter AUT credentials. Cookies and locking remain per user in that
+server's home directory, as defined by the supplied script.
+
 ## Preview and apply
 
 Run from the repository root so Ansible reads `ansible.cfg`.

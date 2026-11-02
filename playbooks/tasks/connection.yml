@@ -1,0 +1,16 @@
+- name: Discover whether the desired SSH port is already reachable
+  ansible.builtin.wait_for:
+    host: "{{ ansible_host }}"
+    port: "{{ ssh_port }}"
+    timeout: 2
+    connect_timeout: 1
+    state: started
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  register: ssh_target_probe
+  failed_when: false
+
+- name: Select the current connection port
+  ansible.builtin.set_fact:
+    ansible_port: "{{ ssh_port if ssh_target_probe.state | default('') == 'started' else ssh_bootstrap_port }}"

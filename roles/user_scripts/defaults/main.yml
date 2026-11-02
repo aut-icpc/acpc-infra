@@ -1,0 +1,2 @@
+# Keep the directory spelling requested by the user.
+user_scripts_directory: "{{ ansible_facts.user_dir }}/scipts"

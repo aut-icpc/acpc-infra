@@ -1,0 +1,13 @@
+- name: Deploy user scripts to all ACM servers
+  hosts: acm
+  gather_facts: false
+  become: false
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+      tags: [always]
+  roles:
+    - role: user_scripts
+      tags: [scripts]
