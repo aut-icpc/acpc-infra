@@ -1,0 +1,64 @@
+- name: Configure ACM servers
+  hosts: acm
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Discover whether the desired SSH port is already reachable
+      tags: [always]
+      ansible.builtin.wait_for:
+        host: "{{ ansible_host }}"
+        port: "{{ ssh_port }}"
+        timeout: 2
+        connect_timeout: 1
+        state: started
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      register: ssh_target_probe
+      failed_when: false
+
+    - name: Select the current connection port
+      tags: [always]
+      ansible.builtin.set_fact:
+        ansible_port: "{{ ssh_port if ssh_target_probe.state | default('') == 'started' else ssh_bootstrap_port }}"
+
+    - name: Gather server facts
+      tags: [always]
+      ansible.builtin.setup:
+
+  roles:
+    - role: ssh_hardening
+      tags: [ssh]
+
+  post_tasks:
+    - name: Read the host public key through the authenticated connection
+      tags: [ssh]
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      become: false
+      register: ssh_server_host_key
+      when: not ansible_check_mode
+
+    - name: Trust the verified server key at the new port
+      tags: [ssh]
+      ansible.builtin.known_hosts:
+        path: "{{ lookup('env', 'HOME') }}/.ssh/known_hosts"
+        name: "[{{ ansible_host }}]:{{ ssh_port }}"
+        key: "[{{ ansible_host }}]:{{ ssh_port }} {{ ssh_server_host_key.content | b64decode | trim }}"
+        hash_host: true
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode
+
+    - name: Update the local SSH alias after successful migration
+      tags: [ssh]
+      ansible.builtin.replace:
+        path: "{{ lookup('env', 'HOME') }}/.ssh/config"
+        regexp: '(?m)(^Host[ \t]+{{ inventory_hostname | regex_escape }}[ \t]*\n(?:(?:[ \t]+[^\n]*|[ \t]*)\n)*?[ \t]+Port[ \t]+)[0-9]+'
+        replace: '\g<1>{{ ssh_port }}'
+        backup: true
+      delegate_to: localhost
+      become: false
+      when: not ansible_check_mode

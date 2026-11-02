@@ -1,0 +1,82 @@
+- name: Require the supported server platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'Debian'
+      - ansible_facts.service_mgr == 'systemd'
+      - ssh_port | int > 0
+      - ssh_port | int < 65536
+    fail_msg: This SSH role currently supports Debian/Ubuntu with systemd.
+
+- name: Read the original SSH configuration
+  ansible.builtin.slurp:
+    src: /etc/ssh/sshd_config
+  register: ssh_original
+
+- name: Detect socket activation
+  ansible.builtin.command: systemctl is-active ssh.socket
+  register: ssh_socket
+  changed_when: false
+  failed_when: ssh_socket.rc not in [0, 3, 4]
+  check_mode: false
+
+- name: Check that SSH restarts preserve established sessions
+  ansible.builtin.command: systemctl show ssh.service --property=KillMode --value
+  register: ssh_kill_mode
+  changed_when: false
+  check_mode: false
+
+- name: Require session-preserving service restarts
+  ansible.builtin.assert:
+    that: ssh_kill_mode.stdout == 'process'
+
+- name: Inspect the existing socket override
+  ansible.builtin.stat:
+    path: "{{ ssh_socket_override }}"
+  register: ssh_override_stat
+
+- name: Read the existing socket override
+  ansible.builtin.slurp:
+    src: "{{ ssh_socket_override }}"
+  register: ssh_override_original
+  when: ssh_override_stat.stat.exists
+
+- name: Plan the final SSH configuration
+  ansible.builtin.set_fact:
+    ssh_final_config: "{{ ssh_original.content | b64decode | acm_sshd_config([ssh_port]) }}"
+    ssh_final_socket: "{{ lookup('template', 'socket.conf.j2', template_vars={'ssh_listen_ports': [ssh_port]}) }}"
+
+- name: Determine whether migration is needed
+  ansible.builtin.set_fact:
+    ssh_needs_update: >-
+      {{ ssh_final_config != (ssh_original.content | b64decode)
+         or (ssh_socket.rc == 0 and
+             ssh_final_socket != (ssh_override_original.content | default('') | b64decode)) }}
+
+- name: Preview the SSH configuration
+  ansible.builtin.copy:
+    content: "{{ ssh_final_config }}"
+    dest: /etc/ssh/sshd_config
+    owner: root
+    group: root
+    mode: '0644'
+  check_mode: true
+  when: ansible_check_mode
+
+- name: Migrate SSH with automatic rollback protection
+  ansible.builtin.include_tasks: migrate.yml
+  when: ssh_needs_update and not ansible_check_mode
+
+- name: Verify the effective final SSH configuration
+  ansible.builtin.include_tasks: verify.yml
+  vars:
+    ssh_expected_ports: ["{{ ssh_port }}"]
+  when: not ansible_check_mode
+
+- name: Verify a fresh public-key connection on the final port
+  ansible.builtin.include_tasks: connect.yml
+  when: not ansible_check_mode
+
+- name: Use the desired port for subsequent roles
+  ansible.builtin.set_fact:
+    ansible_port: "{{ ssh_port }}"
+  when: not ansible_check_mode

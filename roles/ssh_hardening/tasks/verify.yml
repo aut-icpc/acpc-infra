@@ -1,0 +1,30 @@
+- name: Get the client address for Match evaluation
+  ansible.builtin.command: printenv SSH_CONNECTION
+  become: false
+  changed_when: false
+  register: ssh_connection_context
+
+- name: Evaluate global and connection-specific SSH configuration
+  ansible.builtin.command:
+    argv: "{{ ['/usr/sbin/sshd', '-T'] + item }}"
+  loop:
+    - []
+    - ['-C', "user={{ ansible_user }},host={{ ssh_connection_context.stdout.split()[0] }},addr={{ ssh_connection_context.stdout.split()[0] }},laddr={{ ansible_host }},lport={{ ssh_port }}"]
+  register: ssh_effective
+  changed_when: false
+
+- name: Assert requested authentication settings and listening ports
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - "'pubkeyauthentication yes' in item.stdout_lines"
+      - "'passwordauthentication no' in item.stdout_lines"
+      - "'kbdinteractiveauthentication no' in item.stdout_lines"
+      - "'authenticationmethods publickey' in item.stdout_lines"
+      - >-
+        (item.stdout_lines | select('match', '^port ') | map('regex_replace', '^port ', '') | map('int') | sort | list)
+        == (ssh_expected_ports | map('int') | sort | list)
+    fail_msg: An included config or Match block conflicts with the requested SSH settings.
+  loop: "{{ ssh_effective.results }}"
+  loop_control:
+    label: "{{ item.item }}"

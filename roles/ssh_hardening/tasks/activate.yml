@@ -1,0 +1,18 @@
+- name: Validate SSH configuration syntax
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+- name: Restart the SSH listener without terminating established sessions
+  ansible.builtin.shell: |
+    set -eu
+    systemctl daemon-reload
+    {% if ssh_socket.rc == 0 %}
+    systemctl stop ssh.service
+    systemctl restart ssh.socket
+    systemctl start ssh.service
+    {% else %}
+    systemctl reload-or-restart ssh.service
+    {% endif %}
+  args:
+    executable: /bin/sh
+  changed_when: true

@@ -1,0 +1,7 @@
+# Managed by Ansible
+[Socket]
+ListenStream=
+{% for port in ssh_listen_ports %}
+ListenStream=0.0.0.0:{{ port }}
+ListenStream=[::]:{{ port }}
+{% endfor %}

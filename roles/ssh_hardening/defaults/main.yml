@@ -1,0 +1,2 @@
+ssh_rollback_seconds: 240
+ssh_socket_override: /etc/systemd/system/ssh.socket.d/99-acm-ansible.conf

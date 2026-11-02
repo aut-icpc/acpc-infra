@@ -1,0 +1,39 @@
+- name: Authenticate using a new SSH connection, without connection sharing
+  ansible.builtin.command:
+    argv:
+      - ssh
+      - -F
+      - "{{ lookup('env', 'HOME') }}/.ssh/config"
+      - -o
+      - BatchMode=yes
+      - -o
+      - IdentitiesOnly=yes
+      - -o
+      - StrictHostKeyChecking=yes
+      - -o
+      - "HostKeyAlias={{ ansible_host }}"
+      - -o
+      - ControlMaster=no
+      - -o
+      - ControlPath=none
+      - -o
+      - PreferredAuthentications=publickey
+      - -o
+      - PasswordAuthentication=no
+      - -o
+      - KbdInteractiveAuthentication=no
+      - -o
+      - ConnectTimeout=10
+      - -i
+      - "{{ ansible_ssh_private_key_file | expanduser }}"
+      - -p
+      - "{{ ssh_port | string }}"
+      - "{{ ansible_user }}@{{ ansible_host }}"
+      - 'true'
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  register: ssh_fresh_connection
+  retries: 3
+  delay: 2
+  until: ssh_fresh_connection.rc == 0

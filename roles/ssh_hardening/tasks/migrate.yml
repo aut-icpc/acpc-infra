@@ -1,0 +1,157 @@
+- name: Create a root-only recovery directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: acm-ssh-
+  register: ssh_recovery
+
+- name: Save the previous SSH configuration
+  diff: false
+  ansible.builtin.copy:
+    content: "{{ ssh_original.content | b64decode }}"
+    dest: "{{ ssh_recovery.path }}/sshd_config"
+    mode: '0600'
+
+- name: Save the previous socket override
+  diff: false
+  ansible.builtin.copy:
+    content: "{{ ssh_override_original.content | b64decode }}"
+    dest: "{{ ssh_recovery.path }}/socket.conf"
+    mode: '0600'
+  when: ssh_override_stat.stat.exists
+
+- name: Write the recovery script
+  diff: false
+  ansible.builtin.copy:
+    dest: "{{ ssh_recovery.path }}/rollback.sh"
+    mode: '0700'
+    content: |
+      #!/bin/sh
+      set -eu
+      install -m 0644 {{ ssh_recovery.path }}/sshd_config /etc/ssh/sshd_config
+      {% if ssh_override_stat.stat.exists %}
+      install -m {{ ssh_override_stat.stat.mode }} {{ ssh_recovery.path }}/socket.conf {{ ssh_socket_override }}
+      {% else %}
+      rm -f {{ ssh_socket_override }}
+      {% endif %}
+      systemctl daemon-reload
+      {% if ssh_socket.rc == 0 %}
+      systemctl stop ssh.service
+      systemctl restart ssh.socket
+      systemctl start ssh.service
+      {% else %}
+      systemctl reload-or-restart ssh.service
+      {% endif %}
+
+- name: Schedule automatic recovery if the controller disconnects
+  ansible.builtin.command:
+    argv:
+      - systemd-run
+      - "--unit=acm-ssh-rollback-{{ ssh_recovery.path | basename }}"
+      - "--on-active={{ ssh_rollback_seconds }}s"
+      - /bin/sh
+      - "{{ ssh_recovery.path }}/rollback.sh"
+
+- name: Apply and verify the migration
+  block:
+    - name: Inspect UFW
+      ansible.builtin.command: ufw status
+      environment:
+        LC_ALL: C
+      register: ssh_ufw
+      changed_when: false
+      failed_when: ssh_ufw.rc not in [0, 2]
+
+    - name: Allow the new port when UFW is active
+      ansible.builtin.command: "ufw allow {{ ssh_port | int }}/tcp"
+      when: "'Status: active' in ssh_ufw.stdout"
+      register: ssh_ufw_allow
+      changed_when: "'Rule added' in ssh_ufw_allow.stdout or 'Rules updated' in ssh_ufw_allow.stdout"
+
+    - name: Configure both the current and desired ports during migration
+      ansible.builtin.copy:
+        content: "{{ ssh_original.content | b64decode | acm_sshd_config(ssh_transition_ports) }}"
+        dest: /etc/ssh/sshd_config
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/sbin/sshd -t -f %s
+
+    - name: Create the socket override directory
+      ansible.builtin.file:
+        path: "{{ ssh_socket_override | dirname }}"
+        state: directory
+        mode: '0755'
+      when: ssh_socket.rc == 0
+
+    - name: Configure the transitional socket listeners
+      ansible.builtin.template:
+        src: socket.conf.j2
+        dest: "{{ ssh_socket_override }}"
+        mode: '0644'
+      vars:
+        ssh_listen_ports: "{{ ssh_transition_ports }}"
+      when: ssh_socket.rc == 0
+
+    - name: Validate the transitional configuration before activation
+      ansible.builtin.include_tasks: verify.yml
+      vars:
+        ssh_expected_ports: "{{ ssh_transition_ports }}"
+
+    - name: Activate the transitional configuration
+      ansible.builtin.include_tasks: activate.yml
+
+    - name: Verify public-key access before removing the old port
+      ansible.builtin.include_tasks: connect.yml
+
+    - name: Configure only the final SSH port
+      ansible.builtin.copy:
+        content: "{{ ssh_final_config }}"
+        dest: /etc/ssh/sshd_config
+        owner: root
+        group: root
+        mode: '0644'
+        validate: /usr/sbin/sshd -t -f %s
+
+    - name: Configure only the final socket port
+      ansible.builtin.copy:
+        content: "{{ ssh_final_socket }}"
+        dest: "{{ ssh_socket_override }}"
+        mode: '0644'
+      when: ssh_socket.rc == 0
+
+    - name: Activate the final configuration
+      ansible.builtin.include_tasks: activate.yml
+
+    - name: Verify the final configuration
+      ansible.builtin.include_tasks: verify.yml
+      vars:
+        ssh_expected_ports: ["{{ ssh_port }}"]
+
+    - name: Verify fresh key access before cancelling recovery
+      ansible.builtin.include_tasks: connect.yml
+
+    - name: Cancel automatic recovery after successful verification
+      ansible.builtin.command: "systemctl stop acm-ssh-rollback-{{ ssh_recovery.path | basename }}.timer"
+
+    - name: Retain the recovery path in the run output
+      ansible.builtin.debug:
+        msg: "Verified SSH on {{ ssh_port }}. Previous configuration retained at {{ ssh_recovery.path }}."
+
+  rescue:
+    - name: Restore the previous configuration immediately
+      ansible.builtin.command: "/bin/sh {{ ssh_recovery.path }}/rollback.sh"
+      register: ssh_restore
+      failed_when: false
+
+    - name: Cancel the recovery timer after successful immediate restoration
+      ansible.builtin.command: "systemctl stop acm-ssh-rollback-{{ ssh_recovery.path | basename }}.timer"
+      when: ssh_restore.rc == 0
+
+    - name: Stop this rollout after recovery
+      ansible.builtin.fail:
+        msg: >-
+          SSH migration failed. Immediate rollback rc={{ ssh_restore.rc }};
+          if unreachable, automatic recovery runs within {{ ssh_rollback_seconds }} seconds.
+          Recovery files: {{ ssh_recovery.path }}. Other hosts were not changed.
+  vars:
+    ssh_transition_ports: "{{ [ansible_port | int, ssh_port | int] | unique | list }}"

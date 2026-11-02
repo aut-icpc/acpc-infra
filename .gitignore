@@ -1,0 +1,9 @@
+.venv/
+.ansible/
+*.retry
+__pycache__/
+*.pyc
+*.pem
+*.key
+.env
+inventory/host_vars/*/vault.yml
