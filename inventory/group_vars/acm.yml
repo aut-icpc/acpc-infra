@@ -1,11 +1,12 @@
 ansible_user: sshuser
-ansible_ssh_private_key_file: ~/.ssh/moein
+ansible_ssh_private_key_file: ~/.ssh/acm_ansible
 # Read only the user's config; the local system SSH include has invalid permissions.
 # Reuse the already trusted IP host key when moving to a different port.
 ansible_ssh_common_args: >-
   -F {{ lookup('env', 'HOME') }}/.ssh/config
   -o BatchMode=yes
   -o IdentitiesOnly=yes
+  -o IdentityAgent=none
   -o StrictHostKeyChecking=yes
   -o HostKeyAlias={{ ansible_host }}
 ssh_port: 2222

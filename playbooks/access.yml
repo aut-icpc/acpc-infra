@@ -1,0 +1,11 @@
+- name: Authorize the controller's Ansible key on all ACM servers
+  hosts: acm
+  gather_facts: false
+  become: false
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  roles:
+    - role: ansible_access

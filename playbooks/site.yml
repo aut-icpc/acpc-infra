@@ -14,6 +14,9 @@
       ansible.builtin.setup:
 
   roles:
+    - role: ansible_access
+      become: false
+      tags: [access]
     - role: ssh_hardening
       tags: [ssh]
     - role: user_scripts

@@ -8,7 +8,7 @@ Use `inventory/host_vars/<alias>.yml` for host-specific overrides.
 ## Setup
 
 Requires Python 3.12+ locally, Python 3 on the servers, the existing trusted SSH
-host keys, `~/.ssh/moein`, and sudo access as `sshuser`.
+host keys, `~/.ssh/acm_ansible`, and sudo access as `sshuser` for root tasks.
 
 ```sh
 cd ~/acm-ansible
@@ -19,15 +19,22 @@ python3 -m venv .venv
 The current local environment uses `--system-site-packages` to reuse installed
 Python dependencies. No third-party Ansible collections are required.
 
-If the key is encrypted, load it into an SSH agent before running Ansible.
-For the agent created during initial setup, prefix commands with
-`env SSH_AUTH_SOCK=/tmp/acm-ansible-agent.sock`.
+Ansible connects as `sshuser` using its dedicated, passphrase-free Ed25519 key
+at `~/.ssh/acm_ansible`. Its public key is `~/.ssh/acm_ansible.pub`; both are
+outside this repository. SSH agent use is explicitly disabled for Ansible.
+No agent setup or environment prefix is needed. The private key stays on the
+controller. Root tasks use sudo separately through `become`; user script and
+public-key deployment run without sudo.
 
-Ansible connects as `sshuser` using your configured `~/.ssh/moein` key (or the
-unlocked key in your local agent). This is your existing SSH identity, not a
-separate Ansible key. The private key stays on the controller. Root tasks use
-sudo separately through `become`; key authentication does not grant sudo access
-or replace the sudo password. User script deployment runs without sudo.
+`playbooks/access.yml` and the `ansible_access` role install the public key
+while preserving existing authorized keys. The role is also included in the
+main playbook. To provision a new server, run it using an already-authorized
+key before switching to the dedicated identity:
+
+```sh
+.venv/bin/ansible-playbook playbooks/access.yml \
+  -e ansible_ssh_private_key_file=/path/to/existing/key
+```
 
 ## User scripts
 
@@ -44,10 +51,8 @@ The standalone playbook deploys to all five hosts without changing SSH settings
 or requiring a sudo password:
 
 ```sh
-env SSH_AUTH_SOCK=/tmp/acm-ansible-agent.sock \
-  .venv/bin/ansible-playbook playbooks/scripts.yml --check --diff
-env SSH_AUTH_SOCK=/tmp/acm-ansible-agent.sock \
-  .venv/bin/ansible-playbook playbooks/scripts.yml
+.venv/bin/ansible-playbook playbooks/scripts.yml --check --diff
+.venv/bin/ansible-playbook playbooks/scripts.yml
 ```
 
 This role is also included in `playbooks/site.yml` with the `scripts` tag.

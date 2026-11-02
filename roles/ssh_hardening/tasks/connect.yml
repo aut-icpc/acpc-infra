@@ -9,6 +9,8 @@
       - -o
       - IdentitiesOnly=yes
       - -o
+      - IdentityAgent=none
+      - -o
       - StrictHostKeyChecking=yes
       - -o
       - "HostKeyAlias={{ ansible_host }}"
