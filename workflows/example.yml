@@ -1,0 +1,24 @@
+# This is a normal Ansible task list. Copy it to make your own workflow.
+- name: First run a command with arguments
+  ansible.builtin.command:
+    argv: [uname, -s, -m]
+  register: platform_result
+  changed_when: false
+
+- name: Show the command output
+  ansible.builtin.debug:
+    var: platform_result.stdout
+  when: not (platform_result.skipped | default(false))
+
+- name: Then run a local script with arguments on each server
+  ansible.builtin.script:
+    cmd: >-
+      {{ (playbook_dir ~ '/../jobs/hello.sh') | quote }}
+      --label {{ greeting | default('from the workflow') | quote }}
+  register: hello_result
+  changed_when: false
+
+- name: Show the script output
+  ansible.builtin.debug:
+    var: hello_result.stdout_lines
+  when: not (hello_result.skipped | default(false))

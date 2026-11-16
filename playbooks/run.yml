@@ -1,0 +1,44 @@
+- name: Run scripts or ordered workflows on ACM servers
+  hosts: acm
+  gather_facts: false
+  strategy: linear
+  serial: "{{ job_serial }}"
+  any_errors_fatal: true
+  vars:
+    job_script: ''
+    job_workflow: ''
+    job_args: []
+    job_serial: '100%'
+  pre_tasks:
+    - name: Validate the requested job
+      ansible.builtin.assert:
+        that:
+          - (job_script | length > 0) != (job_workflow | length > 0)
+          - job_args is sequence and job_args is not string and job_args is not mapping
+        fail_msg: Set either job_script (with optional job_args list) or job_workflow.
+      run_once: true
+
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+
+  tasks:
+    - name: Run the local script on every selected server
+      ansible.builtin.script:
+        cmd: >-
+          {{ (playbook_dir ~ '/../jobs/' ~ job_script) | quote }}
+          {{ job_args | map('quote') | join(' ') }}
+        executable: "{{ job_executable | default(omit) }}"
+        chdir: "{{ job_chdir | default(omit) }}"
+        creates: "{{ job_creates | default(omit) }}"
+      register: job_result
+      when: job_script | length > 0
+
+    - name: Show script output per server
+      ansible.builtin.debug:
+        var: job_result.stdout_lines
+      when: job_script | length > 0 and not (job_result.skipped | default(false))
+
+    - name: Run the workflow steps in order
+      ansible.builtin.include_tasks:
+        file: "{{ playbook_dir }}/../workflows/{{ job_workflow }}"
+      when: job_workflow | length > 0

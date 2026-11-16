@@ -5,6 +5,21 @@ Add future configuration as roles under `roles/`, invoke them from
 `playbooks/site.yml`, and put shared settings in `inventory/group_vars/acm.yml`.
 Use `inventory/host_vars/<alias>.yml` for host-specific overrides.
 
+## Run your own scripts and workflows
+
+Put scripts in `jobs/`, then run them on all five servers:
+
+```sh
+./run hello.sh --label 'hello ACM'
+./run --limit vm.acm1 hello.sh
+./run --workflow example.yml
+```
+
+Put ordered chains of native Ansible tasks in `workflows/`. Use `--sudo` for
+root tasks or `--serial 1` to process one server at a time. See
+[running jobs](docs/running-jobs.md) for examples, arguments, previews, and
+the native Ansible commands behind the launcher.
+
 ## Setup
 
 Requires Python 3.12+ locally, Python 3 on the servers, the existing trusted SSH

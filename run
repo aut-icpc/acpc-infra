@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Run a local job script or an Ansible workflow on the ACM fleet."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Put runner options BEFORE the filename; everything after it is a script argument.",
+    )
+    parser.add_argument('--workflow', action='store_true', help='Read the file from workflows/ instead of jobs/')
+    parser.add_argument('--limit', help='Ansible host pattern, e.g. vm.acm1 or vm.acm2:vm.acm3')
+    parser.add_argument('--serial', default='100%', help='Hosts per batch: default all, or e.g. 1 or 50%%')
+    parser.add_argument('--sudo', action='store_true', help='Use sudo and prompt for its password')
+    parser.add_argument('--check', action='store_true', help='Ansible check mode; arbitrary scripts are usually skipped')
+    parser.add_argument('--list-hosts', action='store_true', help='Show selected hosts without running tasks')
+    parser.add_argument('--executable', help='Script interpreter on the server, e.g. python3 or /bin/bash')
+    parser.add_argument('--chdir', help='Working directory on the servers')
+    parser.add_argument('--creates', help='Skip the script on hosts where this path already exists')
+    parser.add_argument('-e', '--extra-vars', action='append', default=[], help='Workflow variables: key=value, JSON, or @file.yml')
+    parser.add_argument('file', help='Script under jobs/, or task list under workflows/ with --workflow')
+    parser.add_argument('args', nargs=argparse.REMAINDER, help='Arguments passed literally to the script')
+    args = parser.parse_args()
+
+    root = Path(__file__).resolve().parent
+    folder = root / ('workflows' if args.workflow else 'jobs')
+    source = (folder / args.file).resolve()
+    if not source.is_relative_to(folder.resolve()) or not source.is_file():
+        parser.error(f'File must exist inside {folder}: {args.file}')
+    if args.workflow and (args.args or args.executable or args.chdir or args.creates):
+        parser.error('For workflows, put arguments, chdir, executable and creates in the YAML tasks; use -e for variables.')
+    ansible = root / '.venv/bin/ansible-playbook'
+    if not ansible.is_file():
+        parser.error('Ansible is missing. Follow README.md Setup to install .venv first.')
+
+    variables = {'job_serial': args.serial}
+    if args.workflow:
+        variables['job_workflow'] = args.file
+    else:
+        variables.update(job_script=args.file, job_args=args.args)
+        for option in ('executable', 'chdir', 'creates'):
+            if getattr(args, option) is not None:
+                variables['job_' + option] = getattr(args, option)
+    command = [str(ansible), 'playbooks/run.yml']
+    if args.limit:
+        command += ['--limit', args.limit]
+    if args.sudo:
+        command += ['--become', '--ask-become-pass']
+    if args.check:
+        command += ['--check', '--diff']
+    if args.list_hosts:
+        command += ['--list-hosts']
+    for extra in args.extra_vars:
+        command += ['--extra-vars', extra]
+    command += ['--extra-vars', json.dumps(variables)]
+    environment = os.environ.copy()
+    environment['ANSIBLE_CONFIG'] = str(root / 'ansible.cfg')
+    try:
+        return subprocess.call(command, cwd=root, env=environment)
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == '__main__':
+    sys.exit(main())
