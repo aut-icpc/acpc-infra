@@ -27,30 +27,33 @@ case "$component" in
               WHERE e.type='compile' ORDER BY e.execid,f.filename;"
         ;;
     judgehost)
-        services=$("${compose[@]}" config --services)
-        while read -r service; do
-            printf '\n%s\n' "$service"
-            "${compose[@]}" exec -T "$service" bash -eu -c '
-                sha256sum /opt/domjudge/judgehost/lib/judge/compile.sh
-                test -d /chroot/domjudge
-                echo "Submission chroot package versions:"
-                chroot /chroot/domjudge dpkg-query -W \
-                    -f="\${binary:Package}\t\${Version}\n"
-                echo "Submission compiler and runtime versions:"
-                chroot /chroot/domjudge sh -eu -c '\''
-                    for compiler in gcc g++ javac java python3 pypy3 kotlinc; do
-                        if command -v "$compiler" >/dev/null 2>&1; then
-                            echo "--- $compiler ---"
-                            # kotlinc only knows -version; a failure is reported, not fatal.
-                            case "$compiler" in
-                                kotlinc) "$compiler" -version 2>&1 || echo "(failed)" ;;
-                                *) "$compiler" --version 2>&1 || echo "(failed)" ;;
-                            esac
-                        fi
-                    done
-                '\''
-            '
-        done <<< "$services"
+        # All judgedaemons run the same image. Outside a judging their chroot has no /proc, which the
+        # JVM needs, so the report runs in a separate throwaway container of that image with /proc
+        # mounted (no network): the running daemons are not touched.
+        image=$("${compose[@]}" config --images | head -n 1)
+        printf '\nimage %s\n' "$image"
+        docker run --rm --privileged --network none --entrypoint /bin/bash "$image" -eu -c '
+            sha256sum /opt/domjudge/judgehost/lib/judge/compile.sh
+            test -d /chroot/domjudge
+            mount -t proc proc /chroot/domjudge/proc
+            trap "umount /chroot/domjudge/proc" EXIT
+            echo "Submission chroot package versions:"
+            chroot /chroot/domjudge dpkg-query -W \
+                -f="\${binary:Package}\t\${Version}\n"
+            echo "Submission compiler and runtime versions:"
+            chroot /chroot/domjudge sh -eu -c '\''
+                for compiler in gcc g++ javac java python3 pypy3 kotlinc; do
+                    if command -v "$compiler" >/dev/null 2>&1; then
+                        echo "--- $compiler ---"
+                        # kotlinc only knows -version; a failure is reported, not fatal.
+                        case "$compiler" in
+                            kotlinc) "$compiler" -version 2>&1 || echo "(failed)" ;;
+                            *) "$compiler" --version 2>&1 || echo "(failed)" ;;
+                        esac
+                    fi
+                done
+            '\''
+        '
         ;;
     *) echo "Unknown component: $component" >&2; exit 2 ;;
 esac

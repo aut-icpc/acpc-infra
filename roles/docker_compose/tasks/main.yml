@@ -29,12 +29,17 @@
          | combine({'registry-mirrors': docker_registry_mirrors} if docker_registry_mirrors | length > 0 else {}) }}
   register: docker_daemon_json
 
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+# Refresh apt's lists only when something is missing, so a rerun works on a VM without internet
+# (logged out of AUT's portal, or on contest day).
 - name: Install Docker Engine and Docker Compose
   ansible.builtin.apt:
     name: "{{ docker_compose_packages }}"
     state: present
-    update_cache: true
-    cache_valid_time: 3600
+    update_cache: "{{ docker_compose_packages | difference(ansible_facts.packages.keys()) | length > 0 }}"
   when: docker_compose_install_packages | bool
 
 - name: Enable Docker at boot
