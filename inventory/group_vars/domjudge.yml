@@ -13,7 +13,7 @@ domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
 
 domjudge_server_host: vm.acm1
-domjudge_listen_address: "198.18.130.11"
+domjudge_listen_address: "{{ hostvars[domjudge_server_host].ansible_host }}"
 domjudge_http_port: 80
 domjudge_base_url: "http://{{ hostvars[domjudge_server_host].ansible_host }}:{{ domjudge_http_port }}/"
 domjudge_timezone: Asia/Tehran

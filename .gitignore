@@ -8,3 +8,4 @@ __pycache__/
 .env
 inventory/host_vars/*/vault.yml
 backups/
+inventory/hosts.yml

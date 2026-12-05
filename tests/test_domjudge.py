@@ -103,7 +103,7 @@ class DomjudgeComposeTests(unittest.TestCase):
         self.assertEqual(len(identities), 6)
 
     def test_inventory_scope(self):
-        inventory = yaml.safe_load((ROOT / "inventory/hosts.yml").read_text())
+        inventory = yaml.safe_load((ROOT / "inventory/hosts.yml.example").read_text())
         groups = inventory["all"]["children"]["domjudge"]["children"]
         self.assertEqual(set(groups["domjudge_servers"]["hosts"]), {"vm.acm1"})
         self.assertEqual(set(groups["domjudge_judgehosts"]["hosts"]), {"vm.acm2", "vm.acm3", "vm.acm4"})

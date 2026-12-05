@@ -1,6 +1,12 @@
+# Copy to inventory/hosts.yml (gitignored) and fill in the real addresses, SSH user, port and network.
+# The addresses here and in the docs are placeholders from 198.18.0.0/15 (reserved for tests).
 all:
   children:
     acm:
+      vars:
+        ansible_user: sshuser
+        ssh_port: 2222
+        contest_network: 198.18.0.0/16
       hosts:
         vm.acm1:
           ansible_host: 198.18.130.11
