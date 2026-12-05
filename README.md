@@ -27,7 +27,7 @@ Requires Python 3.12+ locally, Python 3 on the servers, the existing trusted SSH
 host keys, `~/.ssh/acm_ansible`, and sudo access as `sshuser` for root tasks.
 
 ```sh
-cd ~/acm-ansible
+cd ~/Projects/acpc-infra   # wherever this repository is checked out
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
@@ -92,15 +92,17 @@ Run from the repository root so Ansible reads `ansible.cfg`.
 .venv/bin/ansible-playbook playbooks/site.yml --syntax-check
 .venv/bin/python -m unittest discover -s tests -v
 
-# Initial migration scope (acm1 was changed manually already):
-.venv/bin/ansible-playbook playbooks/site.yml \
-  --limit 'vm.acm2:vm.acm3:vm.acm4:vm.acm5' --ask-become-pass --check --diff
-.venv/bin/ansible-playbook playbooks/site.yml \
-  --limit 'vm.acm2:vm.acm3:vm.acm4:vm.acm5' --ask-become-pass
+# SSH, access keys and user scripts on all five VMs (all are on port 2222 since 2026-12-05):
+.venv/bin/ansible-playbook playbooks/site.yml --tags access,ssh,scripts --ask-become-pass --check --diff
+.venv/bin/ansible-playbook playbooks/site.yml --tags access,ssh,scripts --ask-become-pass
 
-# Future full-fleet convergence, including adoption of acm1:
+# Everything, DOMjudge included:
 .venv/bin/ansible-playbook playbooks/site.yml --ask-become-pass
 ```
+
+History: acm2-5 were migrated on 2026-11-02. acm1 had been changed by hand, then an
+`openssh-server` upgrade on 2026-11-16 replaced its `sshd_config` with the package's (port 22
+again); `site.yml --limit vm.acm1 --tags access,ssh` restored it on 2026-12-05.
 
 For an unattended run, `scripts/store-become-password.py` creates a temporary
 mode-0600 sudo password file; use
@@ -159,15 +161,20 @@ never copies private keys to the servers.
 ## DOMjudge with Docker Compose
 
 `playbooks/domjudge.yml` installs Docker Engine and Compose v2 on Ubuntu 24.04
-AMD64, then deploys DOMjudge **9.0.1**:
+AMD64, then deploys DOMjudge **9.0.2** from ACPC's own images
+(`ghcr.io/aut-icpc/domjudge-2026`, built from the fork's `acpc-2026` branch by
+tag; see the doc below):
 
 | Host | Services |
 | --- | --- |
-| vm.acm1 | DOMserver at `http://198.18.130.11/`, persistent MariaDB |
-| vm.acm2–4 | Two judgehost containers per VM, bound to CPUs 1 and 2 |
+| vm.acm1 | DOMserver at `http://198.18.130.11/`, MariaDB, backups every 15 minutes |
+| vm.acm2–4 | Two judgehost containers per VM, on CPUs 1 and 2 (isolated with `isolcpus`) |
 
 acm5 is outside the DOMjudge groups. Both DOMjudge images and MariaDB are pinned
-by digest. Database passwords are generated once on acm1. Ansible retrieves the
+by digest. The role also holds the Docker packages, removes apport from the
+judgehosts, gives each judgedaemon its own run user, sizes MariaDB for DOMjudge's
+config checker and checks the API reports 9.0.2 in production mode.
+`playbooks/domjudge-backup.yml` takes a backup and copies it here (`backups/`). Database passwords are generated once on acm1. Ansible retrieves the
 judgehost credential from acm1 and installs it on the workers using root-only
 files and suppressed logs. No manual secret editing is needed on a fresh install.
 
@@ -183,5 +190,6 @@ DOMjudge without running the SSH role. Check mode previews files and packages;
 image pulls, secret generation, Compose validation, startup, API and registration
 checks require an apply. Services restart with Docker after reboot.
 
-See [DOMjudge operations and versions](docs/domjudge.md) for compile-script
-versions, runtime compiler manifests, offline setup, backups and recovery.
+See [DOMjudge operations and versions](docs/domjudge.md) for the images,
+what the role does and why, compile-script versions, languages, backups,
+restores and upgrades.
