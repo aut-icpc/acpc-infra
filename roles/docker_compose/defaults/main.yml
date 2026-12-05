@@ -4,8 +4,15 @@ docker_compose_install_packages: true
 docker_compose_packages: [docker.io, docker-compose-v2, openssl]
 
 # /etc/docker/daemon.json. Docker Hub refuses Iranian addresses: pull Docker Hub images (only those;
-# not ghcr.io) through ArvanCloud's mirror. If the mirror fails, dockerd falls back to Docker Hub
-# itself, which refuses. Empty list: no mirror.
-docker_registry_mirrors: [https://docker.arvancloud.ir]
+# not ghcr.io) through Iranian mirrors, tried in order. Tested from acm4 on 2026-12-05 with our
+# judgehost image (images are pinned by digest, so a mirror cannot change them unnoticed):
+# docker.mobinhost.com served it at ~11 MB/s; registry.docker.ir at ~1.5 MB/s (a Hetzner address);
+# docker.arvancloud.ir only serves images it already has (502 for ours, fine for mariadb, seaweedfs);
+# docker.iranserver.com answered but sent nothing in 60 s; docker.kernel.ir ~0.5 KB/s; focker.ir,
+# hub.hamdocker.ir and mirror.chabokan.net did not work. Empty list: no mirror.
+docker_registry_mirrors:
+  - https://docker.mobinhost.com
+  - https://registry.docker.ir
+  - https://docker.arvancloud.ir
 # Keep containers running while dockerd restarts (a configuration change, say).
 docker_live_restore: true

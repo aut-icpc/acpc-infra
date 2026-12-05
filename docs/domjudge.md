@@ -32,11 +32,14 @@ by digest) about 100 MiB: about 2.9 GiB to download for acm1-4 together. The bui
 printed: gcc/g++ 13.3.0-6ubuntu2~24.04, OpenJDK 21.0.8, PyPy 7.3.15, kotlinc-jvm 1.9.24, and the
 packages equal to ICPC's 2026 list.
 
-Docker Hub refuses Iranian addresses, so Docker on the VMs pulls Docker Hub images through
-ArvanCloud's mirror, `https://docker.arvancloud.ir` (`docker_registry_mirrors` in role
-`docker_compose`, which also turns on `live-restore` so a dockerd restart leaves the containers
-running). The mirror is behind AUT's login portal like everything else: log the VMs in first.
-Whether it serves every namespace or only popular images is not yet tested.
+Docker Hub refuses Iranian addresses, so Docker on the VMs pulls Docker Hub images through Iranian
+mirrors (`docker_registry_mirrors` in role `docker_compose`, which also turns on `live-restore` so a
+dockerd restart leaves the containers running), tried in order: `docker.mobinhost.com` (served our
+judgehost image at ~11 MB/s from acm4 on 2026-12-05), `registry.docker.ir` (~1.5 MB/s),
+`docker.arvancloud.ir` (only images it already has: MariaDB, SeaweedFS, not ours). All returned exactly
+our digests; the images are pinned by digest, so a mirror cannot change them unnoticed. The mirrors
+are behind AUT's login portal like everything else: log the VMs in first. AUT allows **two devices
+online per account**: log in only the VMs that are pulling, or use more accounts.
 
 To use GHCR instead (e.g. if the mirror fails), point the image variables at the `ghcr.io` names
 and digests. While those packages are private, give `domjudge_registry_username` and
