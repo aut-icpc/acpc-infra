@@ -18,19 +18,29 @@ are built from our fork, [aut-icpc/domjudge-2026](https://github.com/aut-icpc/do
 * A tag on that branch named `9.0.2-acpc.<n>` runs `.github/workflows/acpc-images.yml`. It builds
   with DOMjudge's own packaging scripts (`DOMjudge/domjudge-packaging`, `docker/build-domserver.sh`
   and `build-judgehost.sh`, unchanged, at a pinned commit) from a source archive of the tag made
-  like DOMjudge's `make_release.sh`, and pushes
-  `ghcr.io/aut-icpc/domjudge-2026/{domserver,judgehost}:<tag>`. The run summary lists the digests.
+  like DOMjudge's `make_release.sh`, and pushes to two registries:
+  `docker.io/ariahm/domjudge-{domserver,judgehost}:<tag>` (public) and
+  `ghcr.io/aut-icpc/domjudge-2026/{domserver,judgehost}:<tag>` (private until an org admin makes
+  the packages public). The run summary lists the digests, which differ per registry.
 * To deploy a new build, set `domjudge_image_tag` and both digests in
   `inventory/group_vars/domjudge.yml`. Images are pinned by digest, so every judgehost runs the same
   compilers.
 
-Current: `9.0.2-acpc.0` (plain 9.0.2, run 47522860289). MariaDB is the 10.11 LTS line, pinned by
-digest.
+Current: `9.0.2-acpc.1` (plain 9.0.2, run 47526174409), from Docker Hub. Compressed sizes: domserver
+174 MiB, judgehost 794 MiB, MariaDB 10.11 (pinned by digest) about 100 MiB: about 2.6 GiB to
+download for acm1-4 together.
 
-GHCR packages start private. Either make them public (package settings on GitHub), or give the VMs
-a token: `domjudge_registry_username` and `domjudge_registry_password` (a token that can read
-packages) from a Vault file, `-e @/secure/path/vault.yml --ask-vault-pass`. The role then logs
-in before pulling (credentials end up in `/root/.docker/config.json` on each VM).
+Docker Hub refuses Iranian addresses, so Docker on the VMs pulls Docker Hub images through
+ArvanCloud's mirror, `https://docker.arvancloud.ir` (`docker_registry_mirrors` in role
+`docker_compose`, which also turns on `live-restore` so a dockerd restart leaves the containers
+running). The mirror is behind AUT's login portal like everything else: log the VMs in first.
+Whether it serves every namespace or only popular images is not yet tested.
+
+To use GHCR instead (e.g. if the mirror fails), point the image variables at the `ghcr.io` names
+and digests. While those packages are private, give `domjudge_registry_username` and
+`domjudge_registry_password` (a token that can read packages) from a Vault file,
+`-e @/secure/path/vault.yml --ask-vault-pass`; the role logs in before pulling (credentials end up
+in `/root/.docker/config.json` on each VM).
 
 ## Placement
 

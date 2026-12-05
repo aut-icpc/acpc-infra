@@ -162,8 +162,9 @@ never copies private keys to the servers.
 
 `playbooks/domjudge.yml` installs Docker Engine and Compose v2 on Ubuntu 24.04
 AMD64, then deploys DOMjudge **9.0.2** from ACPC's own images
-(`ghcr.io/aut-icpc/domjudge-2026`, built from the fork's `acpc-2026` branch by
-tag; see the doc below):
+(`docker.io/ariahm/domjudge-*`, pulled through ArvanCloud's Docker Hub mirror;
+built from the `acpc-2026` branch of aut-icpc/domjudge-2026 by tag; see the doc
+below):
 
 | Host | Services |
 | --- | --- |

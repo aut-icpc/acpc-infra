@@ -60,7 +60,7 @@ class DomjudgeComposeTests(unittest.TestCase):
             self.assertNotIn("MYSQL_ROOT_PASSWORD", service["environment"])
             self.assertTrue(service["volumes"])
         self.assertEqual(services["domserver"]["depends_on"]["mariadb"]["condition"], "service_healthy")
-        self.assertTrue(services["domserver"]["image"].startswith("ghcr.io/aut-icpc/domjudge-2026/domserver:9.0.2-acpc."))
+        self.assertTrue(services["domserver"]["image"].startswith("docker.io/ariahm/domjudge-domserver:9.0.2-acpc."))
 
     def test_mariadb_meets_domjudge_config_checker(self):
         command = " ".join(self.validate(self.render("server"))["services"]["mariadb"]["command"])
@@ -97,7 +97,7 @@ class DomjudgeComposeTests(unittest.TestCase):
                 self.assertNotIn("JUDGEDAEMON_PASSWORD", service["environment"])
                 self.assertNotIn("ports", service)
                 self.assertEqual([v["target"] for v in service["volumes"]], ["/sys/fs/cgroup"])
-                self.assertTrue(service["image"].startswith("ghcr.io/aut-icpc/domjudge-2026/judgehost:"))
+                self.assertTrue(service["image"].startswith("docker.io/ariahm/domjudge-judgehost:"))
             run_users = [s["environment"]["RUN_USER_UID_GID"] for s in config["services"].values()]
             self.assertEqual(len(set(run_users)), len(run_users), "daemons on one VM must not share a run uid")
         self.assertEqual(len(identities), 6)

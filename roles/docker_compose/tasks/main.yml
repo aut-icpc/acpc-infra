@@ -7,6 +7,28 @@
       - ansible_facts.service_mgr == 'systemd'
     fail_msg: This deployment supports Ubuntu 24.04 AMD64 with systemd.
 
+- name: Create Docker's configuration directory
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+# Written before the packages, so a first install starts with it.
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: "{{ docker_daemon_config | to_nice_json }}\n"
+    owner: root
+    group: root
+    mode: '0644'
+  vars:
+    docker_daemon_config: >-
+      {{ {'live-restore': docker_live_restore | bool}
+         | combine({'registry-mirrors': docker_registry_mirrors} if docker_registry_mirrors | length > 0 else {}) }}
+  register: docker_daemon_json
+
 - name: Install Docker Engine and Docker Compose
   ansible.builtin.apt:
     name: "{{ docker_compose_packages }}"
@@ -20,7 +42,16 @@
     name: docker
     state: started
     enabled: true
+  register: docker_service
   when: not ansible_check_mode
+
+# live-restore keeps the containers running across this restart once it is on; the first time it
+# is turned on, the restart still stops them (Compose's restart policy starts them again).
+- name: Restart Docker to apply a changed configuration
+  ansible.builtin.systemd_service:
+    name: docker
+    state: restarted
+  when: docker_daemon_json is changed and docker_service is not changed and not ansible_check_mode
 
 - name: Read the Compose plugin version
   ansible.builtin.command: docker compose version --short

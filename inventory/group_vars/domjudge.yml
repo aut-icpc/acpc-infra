@@ -1,11 +1,13 @@
 # DOMjudge release the images are built from; the deployment checks that the API reports it.
 domjudge_version: "9.0.2"
-# Our images, built by aut-icpc/domjudge-2026's workflow from tag 9.0.2-acpc.0 (DOMjudge 9.0.2 without
-# ACPC changes yet; run 47522860289, 2026-12-05). Change tag and digests together: each new
-# 9.0.2-acpc.N tag on the acpc-2026 branch builds new images and lists their digests in the run summary.
-domjudge_image_tag: "9.0.2-acpc.0"
-domjudge_domserver_image: "ghcr.io/aut-icpc/domjudge-2026/domserver:{{ domjudge_image_tag }}@sha256:4b47c95fdd8f4955e441400bf8de6f3db61e68a1c09fcb807655252ffa94921c"
-domjudge_judgehost_image: "ghcr.io/aut-icpc/domjudge-2026/judgehost:{{ domjudge_image_tag }}@sha256:bfc3a98c2e7d98d954442a7a3bb0829e1acebf4a2b2afe219b8e6e46a431b823"
+# Our images, built by aut-icpc/domjudge-2026's workflow from a tag on its acpc-2026 branch, here
+# 9.0.2-acpc.1 (DOMjudge 9.0.2 without ACPC changes yet; run 47526174409, 2026-12-05). Taken from
+# Docker Hub (public), which the VMs reach through ArvanCloud's mirror (role docker_compose); the
+# same images are on ghcr.io/aut-icpc/domjudge-2026 (private), with other digests. Change tag and
+# digests together; the run summary lists each registry's digests.
+domjudge_image_tag: "9.0.2-acpc.1"
+domjudge_domserver_image: "docker.io/ariahm/domjudge-domserver:{{ domjudge_image_tag }}@sha256:432a0623da177cdf1ce76a182699766f3058714e75aa05845cb98a30beb70572"
+domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image_tag }}@sha256:8cc56e7562a717f3e27958981a9f207f0ac129459da8e368a388b226b289e64a"
 # MariaDB 10.11 LTS; digest resolved from Docker Hub on 2026-11-03.
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
 

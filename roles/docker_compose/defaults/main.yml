@@ -2,3 +2,10 @@
 # Set false for machines provisioned with offline packages or Docker CE.
 docker_compose_install_packages: true
 docker_compose_packages: [docker.io, docker-compose-v2, openssl]
+
+# /etc/docker/daemon.json. Docker Hub refuses Iranian addresses: pull Docker Hub images (only those;
+# not ghcr.io) through ArvanCloud's mirror. If the mirror fails, dockerd falls back to Docker Hub
+# itself, which refuses. Empty list: no mirror.
+docker_registry_mirrors: [https://docker.arvancloud.ir]
+# Keep containers running while dockerd restarts (a configuration change, say).
+docker_live_restore: true
