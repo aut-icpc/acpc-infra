@@ -5,13 +5,17 @@
       in {{ print_dummy_output_directory }} on {{ inventory_hostname }}. No real printer, no
       accounting, no load test. See docs/control.md.
 
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+# Refresh apt's lists only when something is missing, so a rerun works without internet.
 - name: Install CUPS and the PDF printer (without cups-browsed, which announces printers)
   ansible.builtin.apt:
     name: [cups, printer-driver-cups-pdf]
     install_recommends: false
     state: present
-    update_cache: true
-    cache_valid_time: 3600
+    update_cache: "{{ ['cups', 'printer-driver-cups-pdf'] | difference(ansible_facts.packages.keys()) | length > 0 }}"
 
 - name: Stop and disable cups-browsed if something installed it
   ansible.builtin.systemd_service:
