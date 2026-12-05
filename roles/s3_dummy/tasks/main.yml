@@ -63,9 +63,9 @@
   ansible.builtin.template:
     src: s3.json.j2
     dest: "{{ s3_dummy_directory }}/s3.json"
-    owner: root
-    group: root
-    mode: '0600'
+    owner: "{{ s3_dummy_container_uid }}"
+    group: "{{ s3_dummy_container_uid }}"
+    mode: '0400'
   vars:
     s3_dummy_teams: "{{ s3_dummy_team_list.teams }}"
     s3_dummy_admin_access_key: "{{ (s3_dummy_admin.results[0].content | b64decode | trim) if not ansible_check_mode else 'check-mode' }}"

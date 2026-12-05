@@ -28,6 +28,10 @@ team, its name and password; backups under `<bucket>/<team>/`).
 * MinIO, which the image's own test script (`live/minio.sh`) uses, is no longer on Docker Hub (its
   open-source server is archived), so it cannot come through ArvanCloud's mirror.
 
+Tested 2026-12-05 with the image's three test teams: login with name and password (200), wrong
+password (403), write, read and delete in the team's own folder, writing into or reading another team's
+folder refused (403), and the `Date` header the image sets its clock from.
+
 Not final, known gaps:
 
 * SeaweedFS checks List against the bucket only: a team can list **other teams' object names**
@@ -47,6 +51,9 @@ In the image: `s3_endpoint: http://198.18.130.15:8333` (icpc-image `ansible/grou
   `/var/spool/cups-pdf/` (remote jobs under `ANONYMOUS/`). No web interface; admin from localhost
   only.
 * Try it from any machine with CUPS's client: `lp -h 198.18.130.15:631 -d acpc-dummy file.pdf`.
+
+Tested 2026-12-05: a job sent from another machine came out as
+`/var/spool/cups-pdf/ANONYMOUS/printtest-job_1.pdf`.
 
 Not final: no paper, no real printers, no per-team accounting or limits, no load test. The print
 design (how teams print, from the image or through DOMjudge, which the 9.0 submit client and the team

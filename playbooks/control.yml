@@ -11,8 +11,10 @@
   pre_tasks:
     - name: Select the SSH connection port
       ansible.builtin.import_tasks: tasks/connection.yml
+      tags: [always]
     - name: Gather server facts
       ansible.builtin.setup:
+      tags: [always]
   roles:
     - role: docker_compose
       tags: [s3]

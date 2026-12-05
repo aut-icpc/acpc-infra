@@ -11,3 +11,7 @@ s3_dummy_bucket: acpc-backup
 # are the teams' Linux logins). Each team's S3 access key is its name, its secret key its password.
 s3_dummy_teams_file: "{{ lookup('env', 'ACPC_TEAMS_FILE') or (playbook_dir ~ '/../../icpc-image/ansible/teams.yml') }}"
 s3_dummy_volume_size_limit_mb: 1024
+# The image's entrypoint drops root and runs SeaweedFS as user seaweed (uid/gid 1000), which must read
+# s3.json. On the host that uid may be someone else (ce-admin on the VMs); the file stays private because
+# s3_dummy_directory is root-only (0700).
+s3_dummy_container_uid: 1000
