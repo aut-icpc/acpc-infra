@@ -11,6 +11,12 @@ playbook prints this). Set up so the contestant image can be tested against real
 | vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
 | vm.acm5 | S3 (SeaweedFS) and printing (CUPS to PDF) | **stand-ins** (docs/control.md) |
 
+Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` active; the smoke test
+(`playbooks/domjudge-smoke.yml`) accepted one submission per language; the contestant image tested
+against these servers end to end (team login checked by S3, backup uploaded, C++ and Kotlin submitted
+with the image's `submit`: AC). For that test the demo contest has a team and user `team01` (the image's
+test team, same password), made through the API by hand: remove them before real use.
+
 Before a contest: stress-test DOMjudge (submissions from every team at once, judging throughput,
 the scoreboard under load), run the contest-day checklist, choose and set up the real S3 and print
 servers, then set `deployment_stage: contest`.
