@@ -1,0 +1,123 @@
+# Smoke test (NOT a stress or load test): submits "Hello world!" in every contest language to the demo
+# contest's problem "hello" as the admin, on behalf of a demo team, and requires all to be accepted.
+# The C++ solution uses std::format, which compiles only with -std=gnu++20 (the World Finals flags);
+# Kotlin gives no main class (detection). Needs the demo contest that a fresh install creates.
+#   .venv/bin/ansible-playbook playbooks/domjudge-smoke.yml --ask-become-pass
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
+- name: Submit sample solutions and check the verdicts
+  hosts: domjudge_servers
+  gather_facts: false
+  become: true
+  vars:
+    smoke_contest: demo
+    smoke_problem: hello
+    # The admin password: the initial one the DOMserver generated, unless given (it may have been changed).
+    domjudge_admin_password: ""
+    smoke_api: "{{ domjudge_base_url }}api/v4"
+    smoke_solutions:
+      - language: c
+        filename: hello.c
+        source: |
+          #include <stdio.h>
+          int main(void) { puts("Hello world!"); return 0; }
+      - language: cpp
+        filename: hello.cpp
+        source: |
+          #include <format>
+          #include <iostream>
+          #include <string_view>
+          int main() { constexpr std::string_view s{"Hello world!"}; std::cout << std::format("{}\n", s); }
+      - language: java
+        filename: Main.java
+        source: |
+          public class Main { public static void main(String[] args) { System.out.println("Hello world!"); } }
+      - language: kotlin
+        filename: hello.kt
+        source: |
+          fun main() { println("Hello world!") }
+      - language: python3
+        filename: hello.py
+        source: |
+          print("Hello world!")
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Read the initial admin password
+      ansible.builtin.command:
+        cmd: docker compose exec -T domserver cat /opt/domjudge/domserver/etc/initial_admin_password.secret
+        chdir: "{{ domjudge_directory | default('/opt/domjudge-compose') }}"
+      register: smoke_admin_secret
+      changed_when: false
+      no_log: true
+      when: domjudge_admin_password | length == 0
+
+    - name: Use it
+      ansible.builtin.set_fact:
+        smoke_password: "{{ domjudge_admin_password if domjudge_admin_password | length > 0 else smoke_admin_secret.stdout | trim }}"
+      no_log: true
+
+    - name: Find a team of the contest
+      ansible.builtin.uri:
+        url: "{{ smoke_api }}/contests/{{ smoke_contest }}/teams"
+        url_username: admin
+        url_password: "{{ smoke_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: smoke_teams
+      no_log: true
+
+    - name: Submit one solution per language
+      ansible.builtin.uri:
+        url: "{{ smoke_api }}/contests/{{ smoke_contest }}/submissions"
+        method: POST
+        url_username: admin
+        url_password: "{{ smoke_password }}"
+        force_basic_auth: true
+        body_format: form-multipart
+        body:
+          problem: "{{ smoke_problem }}"
+          language: "{{ item.language }}"
+          team_id: "{{ (smoke_teams.json | first).id }}"
+          "code[]":
+            filename: "{{ item.filename }}"
+            content: "{{ item.source }}"
+            mime_type: text/plain
+        status_code: [200, 201]
+        return_content: true
+      loop: "{{ smoke_solutions }}"
+      loop_control:
+        label: "{{ item.language }}"
+      register: smoke_submissions
+
+    - name: Wait for each verdict
+      ansible.builtin.uri:
+        url: "{{ smoke_api }}/contests/{{ smoke_contest }}/judgements?submission_id={{ item.json.id }}"
+        url_username: admin
+        url_password: "{{ smoke_password }}"
+        force_basic_auth: true
+        return_content: true
+      register: smoke_judgements
+      until: >-
+        smoke_judgements.json | length > 0 and
+        (smoke_judgements.json | last).judgement_type_id is not none
+      retries: 60
+      delay: 5
+      loop: "{{ smoke_submissions.results }}"
+      loop_control:
+        label: "{{ item.item.language }} (submission {{ item.json.id }})"
+
+    - name: Report the verdicts
+      ansible.builtin.debug:
+        msg: "{{ smoke_judgements.results | map(attribute='item.item.language') | zip(smoke_judgements.results | map(attribute='json') | map('last') | map(attribute='judgement_type_id')) | list }}"
+
+    - name: Require every language to be accepted
+      ansible.builtin.assert:
+        that: (item.json | last).judgement_type_id == 'AC'
+        fail_msg: "{{ item.item.item.language }}: {{ (item.json | last).judgement_type_id }} (submission {{ item.item.json.id }}; see the jury interface)"
+        quiet: true
+      loop: "{{ smoke_judgements.results }}"
+      loop_control:
+        label: "{{ item.item.item.language }}"

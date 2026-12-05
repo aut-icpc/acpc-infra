@@ -30,7 +30,7 @@ case "$component" in
         # All judgedaemons run the same image. Outside a judging their chroot has no /proc, which the
         # JVM needs, so the report runs in a separate throwaway container of that image with /proc
         # mounted (no network): the running daemons are not touched.
-        image=$("${compose[@]}" config --images | head -n 1)
+        image=$("${compose[@]}" config --images | sort -u | tail -n 1)  # sort reads all: no SIGPIPE under pipefail
         printf '\nimage %s\n' "$image"
         docker run --rm --privileged --network none --entrypoint /bin/bash "$image" -eu -c '
             sha256sum /opt/domjudge/judgehost/lib/judge/compile.sh
