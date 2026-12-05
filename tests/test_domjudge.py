@@ -1,6 +1,7 @@
 """Validate rendered Compose projects without starting Docker containers."""
 import json
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +12,16 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 class DomjudgeComposeTests(unittest.TestCase):
+    def values(self, hostname="vm.acm1"):
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        values = {}
+        for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
+            values.update(yaml.safe_load((ROOT / path).read_text()))
+        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}})
+        for _ in range(3):
+            values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
+        return values
+
     def render(self, component, hostname="vm.acm1"):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         env.filters["to_json"] = json.dumps
@@ -49,6 +60,25 @@ class DomjudgeComposeTests(unittest.TestCase):
             self.assertNotIn("MYSQL_ROOT_PASSWORD", service["environment"])
             self.assertTrue(service["volumes"])
         self.assertEqual(services["domserver"]["depends_on"]["mariadb"]["condition"], "service_healthy")
+        self.assertTrue(services["domserver"]["image"].startswith("ghcr.io/aut-icpc/domjudge-2026/domserver:9.0.2-acpc."))
+
+    def test_mariadb_meets_domjudge_config_checker(self):
+        command = " ".join(self.validate(self.render("server"))["services"]["mariadb"]["command"])
+        sizes = {"K": 2**10, "M": 2**20, "G": 2**30}
+        def size(name):
+            value = command.split(f"--{name}=")[1].split()[0]
+            return int(value[:-1]) * sizes[value[-1]] if value[-1] in sizes else int(value)
+        self.assertGreaterEqual(size("max-connections"), 300)
+        # Room for test cases up to 128 MB: packet >= 2x, redo log >= 10x (DOMjudge's checker).
+        self.assertGreaterEqual(size("max-allowed-packet"), 2 * 128 * 2**20)
+        self.assertGreaterEqual(size("innodb-log-file-size"), 10 * 128 * 2**20)
+
+    def test_backup_script_is_valid_bash(self):
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters["quote"] = shlex.quote
+        text = env.from_string((ROOT / "roles/domjudge/templates/domjudge-backup.sh.j2").read_text()).render(self.values())
+        subprocess.run(["bash", "-n"], input=text, text=True, check=True)
+        self.assertIn("--single-transaction", text)
 
     def test_workers_have_unique_identities_and_cpu_assignments(self):
         identities = set()
@@ -67,6 +97,9 @@ class DomjudgeComposeTests(unittest.TestCase):
                 self.assertNotIn("JUDGEDAEMON_PASSWORD", service["environment"])
                 self.assertNotIn("ports", service)
                 self.assertEqual([v["target"] for v in service["volumes"]], ["/sys/fs/cgroup"])
+                self.assertTrue(service["image"].startswith("ghcr.io/aut-icpc/domjudge-2026/judgehost:"))
+            run_users = [s["environment"]["RUN_USER_UID_GID"] for s in config["services"].values()]
+            self.assertEqual(len(set(run_users)), len(run_users), "daemons on one VM must not share a run uid")
         self.assertEqual(len(identities), 6)
 
     def test_inventory_scope(self):

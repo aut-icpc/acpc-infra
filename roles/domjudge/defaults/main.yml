@@ -7,5 +7,48 @@ domjudge_wait_timeout: 300
 domjudge_judgehost_username: judgehost
 # Override with a Vault variable if the API account has been rotated in the UI.
 domjudge_judgehost_password: ""
-domjudge_run_uid_gid: 62860
 domjudge_fpm_max_children: 40
+
+# Registry login before pulling, for private images (GHCR packages start private). Give a username
+# and a token that can read packages from an Ansible Vault file, never in Git. Empty: no login.
+domjudge_registry: ghcr.io
+domjudge_registry_username: ""
+domjudge_registry_password: ""
+
+# Each judgedaemon runs submissions as its own user, uid/gid = base + daemon id. The kernel counts
+# processes per uid across containers, so a shared uid would let one daemon's submission (a fork
+# bomb, say) make the other daemon's fail.
+domjudge_run_uid_gid_base: 62860
+
+# MariaDB, sized for DOMjudge's config checker (Jury > Config checker): max_allowed_packet >= 2x and
+# innodb_log_file_size >= 10x the largest test case or output limit (these allow 128 MB);
+# max_connections >= 300. DOMjudge's own World Finals setup uses 1000, 256M and 1G.
+domjudge_mariadb_max_connections: 1000
+domjudge_mariadb_max_allowed_packet: 256M
+domjudge_mariadb_innodb_log_file_size: 2G
+domjudge_mariadb_innodb_buffer_pool_size: 1G
+domjudge_mariadb_open_files_limit: 10000
+
+# Database backups on the server: a systemd timer dumps the database and keeps the newest copies,
+# with the DOMserver's etc directory and the generated secrets (all a restore needs).
+# playbooks/domjudge-backup.yml takes one now and copies it to the controller.
+domjudge_backup_enabled: true
+domjudge_backup_directory: /var/backups/domjudge
+domjudge_backup_interval: 15min
+domjudge_backup_keep: 8
+
+# Host settings.
+# Hold the Docker packages: an upgrade (unattended or by hand) restarts dockerd and with it every
+# container, mid-contest. Set false to let them upgrade between contests.
+domjudge_hold_packages: true
+domjudge_held_packages: [docker.io, docker-compose-v2, containerd, runc]
+# Judgehosts: remove apport. The kernel's core_pattern is global, so a crashing submission inside a
+# container is handed to the host's apport (DOMjudge's install guide says to remove it).
+domjudge_remove_apport: true
+# Judgehosts: keep the judging CPUs (domjudge_daemon_ids) free of other work with isolcpus, as
+# DOMjudge recommends. Needs a reboot; Ansible reboots only with domjudge_allow_reboot=true and
+# otherwise says a reboot is pending.
+domjudge_isolate_cpus: true
+domjudge_allow_reboot: false
+# Refuse to deploy on a host whose clock is not synchronised (chrony from the faculty NTP server).
+domjudge_require_ntp: true

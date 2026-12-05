@@ -1,0 +1,33 @@
+# Takes a DOMjudge backup on the server now and copies it to the controller, under backups/ in this
+# repository (git-ignored; it holds credentials: keep it private, encrypt it before moving it on).
+#   .venv/bin/ansible-playbook playbooks/domjudge-backup.yml --ask-become-pass
+- name: Back up DOMjudge to the controller
+  hosts: domjudge_servers
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Take a backup now
+      ansible.builtin.command: /usr/local/sbin/domjudge-backup
+      register: domjudge_backup
+      changed_when: true
+
+    - name: List the backup's files
+      ansible.builtin.find:
+        paths: "{{ domjudge_backup.stdout_lines | last }}"
+      register: domjudge_backup_files
+
+    - name: Copy them to the controller
+      ansible.builtin.fetch:
+        src: "{{ item.path }}"
+        dest: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}/{{ domjudge_backup.stdout_lines | last | basename }}/"
+        flat: true
+      loop: "{{ domjudge_backup_files.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: Report where the backup is
+      ansible.builtin.debug:
+        msg: "Copied to backups/{{ inventory_hostname }}/{{ domjudge_backup.stdout_lines | last | basename }}/ (check with sha256sum -c SHA256SUMS)."

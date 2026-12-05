@@ -14,7 +14,7 @@ services:
       JUDGEDAEMON_USERNAME: {{ domjudge_judgehost_username | to_json }}
       JUDGEDAEMON_PASSWORD_FILE: /run/secrets/judgehost_password
       DAEMON_ID: "{{ daemon_id }}"
-      RUN_USER_UID_GID: "{{ domjudge_run_uid_gid }}"
+      RUN_USER_UID_GID: "{{ domjudge_run_uid_gid_base + daemon_id }}"
     secrets: [judgehost_password]
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw

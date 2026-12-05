@@ -34,20 +34,27 @@
       - "'memory' in (domjudge_controllers.content | b64decode).split()"
   when: domjudge_component == 'judgehost'
 
-- name: Inspect the submission UID on the host
+- name: Inspect the submission UIDs on the host
   ansible.builtin.command:
-    argv: [getent, passwd, "{{ domjudge_run_uid_gid | string }}"]
+    argv: [getent, passwd, "{{ (domjudge_run_uid_gid_base + item) | string }}"]
+  loop: "{{ domjudge_daemon_ids }}"
   register: domjudge_submission_uid
   changed_when: false
   failed_when: domjudge_submission_uid.rc not in [0, 2]
   check_mode: false
   when: domjudge_component == 'judgehost'
 
-- name: Require an unused submission UID
+- name: Require unused submission UIDs
   ansible.builtin.assert:
-    that: domjudge_submission_uid.rc == 2
-    fail_msg: Choose an unused domjudge_run_uid_gid before running privileged workers.
+    that: item.rc == 2
+    fail_msg: "UID {{ domjudge_run_uid_gid_base + item.item }} exists on the host; choose another domjudge_run_uid_gid_base."
+  loop: "{{ domjudge_submission_uid.results }}"
+  loop_control:
+    label: "{{ item.item }}"
   when: domjudge_component == 'judgehost'
+
+- name: Configure the host
+  ansible.builtin.include_tasks: host.yml
 
 - name: Create root-owned deployment directories
   ansible.builtin.file:
@@ -92,6 +99,14 @@
         chdir: "{{ domjudge_directory }}"
       changed_when: false
 
+    - name: Log in to the image registry
+      ansible.builtin.command:
+        argv: [docker, login, "{{ domjudge_registry }}", --username, "{{ domjudge_registry_username }}", --password-stdin]
+        stdin: "{{ domjudge_registry_password }}"
+      changed_when: false
+      no_log: true
+      when: domjudge_registry_username | length > 0
+
     - name: Start services and wait for health
       ansible.builtin.command:
         cmd: >-
@@ -109,10 +124,21 @@
       ansible.builtin.uri:
         url: "{{ domjudge_base_url }}api/v4/info"
         status_code: 200
+        return_content: true
       register: domjudge_api
       retries: 12
       delay: 5
       until: domjudge_api.status | default(0) == 200
+
+    - name: Require the expected DOMjudge version in production mode
+      ansible.builtin.assert:
+        that:
+          - domjudge_api.json.domjudge.version == domjudge_version
+          - domjudge_api.json.domjudge.environment == 'prod'
+        fail_msg: >-
+          The DOMserver at {{ domjudge_base_url }} reports version
+          {{ domjudge_api.json.domjudge.version | default('?') }} in mode
+          {{ domjudge_api.json.domjudge.environment | default('?') }}; expected {{ domjudge_version }} in prod.
 
     - name: Collect deployed compiler and compile-script versions
       ansible.builtin.command:
@@ -146,3 +172,7 @@
         owner: root
         group: root
         mode: '0644'
+
+- name: Set up database backups on the server
+  ansible.builtin.include_tasks: backup.yml
+  when: domjudge_component == 'server'

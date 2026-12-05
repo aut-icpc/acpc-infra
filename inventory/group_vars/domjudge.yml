@@ -1,13 +1,18 @@
-# Latest stable release verified at https://www.domjudge.org/download on 2026-11-03.
-domjudge_version: "9.0.1"
-# Tag digests resolved from Docker Hub on 2026-11-03; upstream rebuilds tags.
-domjudge_domserver_image: "domjudge/domserver:{{ domjudge_version }}@sha256:e9704bdae8e08440eb0042c9817116dc9767a511f577e9318c4f0710ad5b5727"
-domjudge_judgehost_image: "domjudge/judgehost:{{ domjudge_version }}@sha256:86ac73600ebc673d5625bd2ec041eb92c24284773a7fb7d51ecc3adeb31969a4"
+# DOMjudge release the images are built from; the deployment checks that the API reports it.
+domjudge_version: "9.0.2"
+# Our images, built by aut-icpc/domjudge-2026's workflow from tag 9.0.2-acpc.0 (DOMjudge 9.0.2 without
+# ACPC changes yet; run 47522860289, 2026-12-05). Change tag and digests together: each new
+# 9.0.2-acpc.N tag on the acpc-2026 branch builds new images and lists their digests in the run summary.
+domjudge_image_tag: "9.0.2-acpc.0"
+domjudge_domserver_image: "ghcr.io/aut-icpc/domjudge-2026/domserver:{{ domjudge_image_tag }}@sha256:4b47c95fdd8f4955e441400bf8de6f3db61e68a1c09fcb807655252ffa94921c"
+domjudge_judgehost_image: "ghcr.io/aut-icpc/domjudge-2026/judgehost:{{ domjudge_image_tag }}@sha256:bfc3a98c2e7d98d954442a7a3bb0829e1acebf4a2b2afe219b8e6e46a431b823"
+# MariaDB 10.11 LTS; digest resolved from Docker Hub on 2026-11-03.
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
+
 domjudge_server_host: vm.acm1
 domjudge_listen_address: "198.18.130.11"
 domjudge_http_port: 80
 domjudge_base_url: "http://{{ hostvars[domjudge_server_host].ansible_host }}:{{ domjudge_http_port }}/"
 domjudge_timezone: Asia/Tehran
-# DAEMON_ID also selects a CPU: reserve CPU 0 for OS work.
+# DAEMON_ID also selects the CPU a daemon judges on: keep CPU 0 (and here 3) for the system.
 domjudge_daemon_ids: [1, 2]

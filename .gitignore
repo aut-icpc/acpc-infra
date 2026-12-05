@@ -7,3 +7,4 @@ __pycache__/
 *.key
 .env
 inventory/host_vars/*/vault.yml
+backups/

@@ -3,7 +3,14 @@ services:
   mariadb:
     image: {{ domjudge_mariadb_image | to_json }}
     restart: unless-stopped
-    command: [--max-connections=300]
+    command:
+      - --max-connections={{ domjudge_mariadb_max_connections }}
+      - --max-allowed-packet={{ domjudge_mariadb_max_allowed_packet }}
+      - --innodb-log-file-size={{ domjudge_mariadb_innodb_log_file_size }}
+      - --innodb-buffer-pool-size={{ domjudge_mariadb_innodb_buffer_pool_size }}
+      - --open-files-limit={{ domjudge_mariadb_open_files_limit }}
+    ulimits:
+      nofile: {soft: {{ domjudge_mariadb_open_files_limit }}, hard: {{ domjudge_mariadb_open_files_limit }}}
     environment:
       MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
       MYSQL_DATABASE: domjudge

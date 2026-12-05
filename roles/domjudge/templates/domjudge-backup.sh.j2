@@ -1,0 +1,28 @@
+#!/bin/bash
+# Managed by Ansible (role domjudge). One backup of the DOMjudge server: the database, the DOMserver's
+# etc directory (judgehost and admin credentials) and the generated database passwords; everything
+# a restore needs. Written to a temporary directory and renamed when complete; the newest
+# {{ domjudge_backup_keep }} are kept. Prints the backup's directory.
+set -euo pipefail
+umask 077
+directory={{ domjudge_backup_directory | quote }}
+stamp=$(date +%Y%m%d-%H%M%S)
+work="$directory/.$stamp.partial"
+compose=(docker compose --project-directory {{ domjudge_directory | quote }} --project-name {{ domjudge_project_name | quote }})
+
+mkdir -p "$directory"
+rm -rf "$directory"/.*.partial
+mkdir "$work"
+
+"${compose[@]}" exec -T mariadb sh -ec '
+    export MYSQL_PWD="$(cat /run/secrets/mysql_root_password)"
+    exec mariadb-dump --user=root --single-transaction --routines --events --triggers \
+        --max-allowed-packet={{ domjudge_mariadb_max_allowed_packet }} domjudge
+' | gzip -6 > "$work/domjudge.sql.gz"
+"${compose[@]}" exec -T domserver tar -C /opt/domjudge/domserver/etc -czf - . > "$work/domserver-etc.tar.gz"
+tar -C {{ domjudge_directory | quote }} -czf "$work/secrets.tar.gz" secrets
+(cd "$work" && sha256sum ./*.gz > SHA256SUMS)
+
+mv "$work" "$directory/$stamp"
+ls -1d "$directory"/[0-9]*-[0-9]* | sort | head -n -{{ domjudge_backup_keep }} | xargs -r rm -rf --
+echo "$directory/$stamp"

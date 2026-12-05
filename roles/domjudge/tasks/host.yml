@@ -1,0 +1,107 @@
+# Host settings for every DOMjudge VM; the judgehost-only ones are marked.
+
+- name: Read the clock's synchronisation state
+  ansible.builtin.command: timedatectl show --property=NTPSynchronized --value
+  register: domjudge_ntp
+  changed_when: false
+  check_mode: false
+  when: domjudge_require_ntp | bool
+
+- name: Require a synchronised clock
+  ansible.builtin.assert:
+    that: domjudge_ntp.stdout == 'yes'
+    fail_msg: >-
+      The clock is not synchronised (chrony, faculty NTP server). Contest times and submission times
+      depend on it. Fix NTP, or set domjudge_require_ntp=false knowingly.
+  when: domjudge_require_ntp | bool
+
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Hold the Docker packages so no upgrade restarts the containers
+  ansible.builtin.dpkg_selections:
+    name: "{{ item }}"
+    selection: "{{ 'hold' if domjudge_hold_packages | bool else 'install' }}"
+  loop: "{{ domjudge_held_packages }}"
+  when: item in ansible_facts.packages
+
+- name: Remove apport from judgehosts
+  ansible.builtin.apt:
+    name: apport
+    state: absent
+    purge: true
+  when: domjudge_component == 'judgehost' and domjudge_remove_apport | bool
+
+- name: Write core dumps to plain files instead of a helper program (judgehosts)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-domjudge.conf
+    content: |
+      # Managed by Ansible (role domjudge). Without apport, crashing submissions must not be
+      # piped to a helper on the host; runguard limits their core size.
+      kernel.core_pattern = core
+    owner: root
+    group: root
+    mode: '0644'
+  register: domjudge_sysctl
+  when: domjudge_component == 'judgehost' and domjudge_remove_apport | bool
+
+- name: Apply the core dump setting now
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/60-domjudge.conf
+  when: domjudge_sysctl is changed and not ansible_check_mode
+
+- name: Keep the judging CPUs free of other work (judgehosts)
+  ansible.builtin.copy:
+    dest: /etc/default/grub.d/60-domjudge.cfg
+    content: |
+      # Managed by Ansible (role domjudge): CPUs of domjudge_daemon_ids only run what is pinned there.
+      GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT isolcpus={{ domjudge_daemon_ids | join(',') }}"
+    owner: root
+    group: root
+    mode: '0644'
+  register: domjudge_grub
+  when: domjudge_component == 'judgehost' and domjudge_isolate_cpus | bool
+
+- name: Remove the CPU isolation when it is turned off (judgehosts)
+  ansible.builtin.file:
+    path: /etc/default/grub.d/60-domjudge.cfg
+    state: absent
+  register: domjudge_grub_removed
+  when: domjudge_component == 'judgehost' and not domjudge_isolate_cpus | bool
+
+- name: Update the boot loader
+  ansible.builtin.command: update-grub
+  when: (domjudge_grub is changed or domjudge_grub_removed is changed) and not ansible_check_mode
+
+- name: Read the running kernel's command line
+  ansible.builtin.slurp:
+    src: /proc/cmdline
+  register: domjudge_cmdline
+  when: domjudge_component == 'judgehost'
+
+- name: Decide whether a reboot is needed for the CPU isolation
+  ansible.builtin.set_fact:
+    domjudge_reboot_pending: >-
+      {{ (domjudge_isolate_cpus | bool) !=
+         (('isolcpus=' ~ (domjudge_daemon_ids | join(','))) in (domjudge_cmdline.content | b64decode).split()) }}
+  when: domjudge_component == 'judgehost'
+
+- name: Reboot to apply the CPU isolation
+  ansible.builtin.reboot:
+    reboot_timeout: 600
+  when:
+    - domjudge_component == 'judgehost'
+    - domjudge_reboot_pending | bool
+    - domjudge_allow_reboot | bool
+    - not ansible_check_mode
+
+- name: Report that the CPU isolation waits for a reboot
+  ansible.builtin.debug:
+    msg: >-
+      isolcpus is configured but not active until {{ inventory_hostname }} reboots. Judging works
+      meanwhile, with less stable timings. Rerun with -e domjudge_allow_reboot=true when no
+      contest is running.
+  when:
+    - domjudge_component == 'judgehost'
+    - domjudge_reboot_pending | bool
+    - not (domjudge_allow_reboot | bool) or ansible_check_mode
