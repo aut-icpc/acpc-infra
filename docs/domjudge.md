@@ -230,6 +230,11 @@ sudo docker compose ps
 sudo docker compose logs --tail 100
 ```
 
+`playbooks/domjudge-smoke.yml` submits "Hello world!" in every language to the demo contest (as the
+admin, for a demo team) and requires all accepted; the C++ one uses `std::format`, so it also checks
+`-std=gnu++20`, and Kotlin gives no main class. It is a smoke test, not a load test. Passed on
+2026-12-05 after the judgehosts' reboot (isolcpus active): C, C++, Java, Kotlin, Python 3 all AC.
+
 After deploying, run the contest-day checklist (CEIT-SSC/acm-knowledge-sharing,
 `domjudge/domjudge_checklist.md`), open the config checker, and submit sample solutions in every
 enabled language: accepted, wrong answer, compile error, time limit, run error.
