@@ -17,9 +17,44 @@ against these servers end to end (team login checked by S3, backup uploaded, C++
 with the image's `submit`: AC). For that test the demo contest has a team and user `team01` (the image's
 test team, same password), made through the API by hand: remove them before real use.
 
-Before a contest: stress-test DOMjudge (submissions from every team at once, judging throughput,
-the scoreboard under load), run the contest-day checklist, choose and set up the real S3 and print
-servers, then set `deployment_stage: contest`.
+### Remaining work (2026-12-05)
+
+Before any real use:
+
+1. Remove the test team and user `team01` from DOMjudge; change the admin password (docs/domjudge.md,
+   "Credentials").
+2. Contest data: import the real teams and affiliations (the same names and passwords as the contestant
+   image's `teams.yml`, so its `submit` can log in), the problems, the contest and its time limits.
+3. acm4's slower CPU: set time limits for the slowest judgehost, or judge on acm2 and acm3 only
+   (docs/domjudge.md, "Placement").
+4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
+   (postponed on 2026-12-05; only the smoke test has run).
+5. DOMjudge's config checker and the contest-day checklist (docs/domjudge.md).
+
+The stand-ins on vm.acm5 (docs/control.md):
+
+6. S3: choose and set up the real server (per-team isolation including listing, storage, a copy of the
+   backups, a load test with every team uploading every 2 minutes).
+7. Printing: the design (from the image or through DOMjudge), the real printers, limits per team.
+
+Robustness:
+
+8. Copy DOMjudge's backups off vm.acm1 (e.g. to vm.acm5).
+9. Move the SSH settings into `/etc/ssh/sshd_config.d/`: an `openssh-server` upgrade replaced
+   `sshd_config` on acm1 on 2026-11-16.
+10. Replace the Ansible SSH key (`~/.ssh/acm_ansible`; it was sent over Telegram).
+11. HTTPS and a name for DOMjudge (last year: `daavar.ce.aut.ac.ir`), if wanted; monitoring, if wanted.
+
+Small:
+
+12. Confirm PyPy3 and Kotlin against ICPC's 2026 image (their package list does not include them).
+13. Optional: an org admin makes the GHCR packages public (Docker Hub covers it meanwhile).
+14. When all is done: `deployment_stage: contest`.
+
+Notes for running it: AUT's portal keeps only two or three devices of one account online (the oldest is
+logged out), so log in only the VMs that download, two at a time (`./run --workflow aut-internet-login.yml`).
+Docker Hub is refused from Iran; images come through docker.mobinhost.com and other mirrors (role
+`docker_compose`).
 
 Ansible is the source of truth for changes to `vm.acm1` through `vm.acm5`.
 Add future configuration as roles under `roles/`, invoke them from
