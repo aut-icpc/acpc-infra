@@ -26,9 +26,11 @@ are built from our fork, [aut-icpc/domjudge-2026](https://github.com/aut-icpc/do
   `inventory/group_vars/domjudge.yml`. Images are pinned by digest, so every judgehost runs the same
   compilers.
 
-Current: `9.0.2-acpc.1` (plain 9.0.2, run 47526174409), from Docker Hub. Compressed sizes: domserver
-174 MiB, judgehost 794 MiB, MariaDB 10.11 (pinned by digest) about 100 MiB: about 2.6 GiB to
-download for acm1-4 together.
+Current: `9.0.2-acpc.2` (run 47528606617): 9.0.2 with the World Finals 2026 languages (below).
+Compressed sizes: domserver 174 MiB, judgehost 879 MiB (794 MiB before Kotlin), MariaDB 10.11 (pinned
+by digest) about 100 MiB: about 2.9 GiB to download for acm1-4 together. The build's check step
+printed: gcc/g++ 13.3.0-6ubuntu2~24.04, OpenJDK 21.0.8, PyPy 7.3.15, kotlinc-jvm 1.9.24, and the
+packages equal to ICPC's 2026 list.
 
 Docker Hub refuses Iranian addresses, so Docker on the VMs pulls Docker Hub images through
 ArvanCloud's mirror, `https://docker.arvancloud.ir` (`docker_registry_mirrors` in role
