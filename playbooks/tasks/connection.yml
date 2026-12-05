@@ -5,6 +5,9 @@
     timeout: 2
     connect_timeout: 1
     state: started
+    # A bare TCP connect is not enough: something on the path accepts connections on
+    # any port and closes them, so wait for sshd's greeting.
+    search_regex: '^SSH-'
   delegate_to: localhost
   become: false
   check_mode: false
