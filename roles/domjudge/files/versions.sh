@@ -38,10 +38,14 @@ case "$component" in
                     -f="\${binary:Package}\t\${Version}\n"
                 echo "Submission compiler and runtime versions:"
                 chroot /chroot/domjudge sh -eu -c '\''
-                    for compiler in gcc g++ javac java python3 pypy3; do
+                    for compiler in gcc g++ javac java python3 pypy3 kotlinc; do
                         if command -v "$compiler" >/dev/null 2>&1; then
                             echo "--- $compiler ---"
-                            "$compiler" --version
+                            # kotlinc only knows -version; a failure is reported, not fatal.
+                            case "$compiler" in
+                                kotlinc) "$compiler" -version 2>&1 || echo "(failed)" ;;
+                                *) "$compiler" --version 2>&1 || echo "(failed)" ;;
+                            esac
                         fi
                     done
                 '\''

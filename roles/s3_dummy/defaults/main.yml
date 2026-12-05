@@ -1,0 +1,13 @@
+# NOT FINAL: a stand-in S3 server so the contestant image's team logins and backups can be tested
+# (docs/control.md). The real choice of S3 server, its storage, isolation and backups are open.
+s3_dummy_image: "docker.io/chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d"
+s3_dummy_directory: /opt/acpc-s3
+s3_dummy_project_name: acpc-s3
+s3_dummy_listen_address: "{{ ansible_host }}"
+s3_dummy_port: 8333
+# The image's s3_bucket (icpc-image ansible/group_vars/all.yml).
+s3_dummy_bucket: acpc-backup
+# The teams: the contestant image's ansible/teams.yml (gitignored there; the same names and passwords
+# are the teams' Linux logins). Each team's S3 access key is its name, its secret key its password.
+s3_dummy_teams_file: "{{ lookup('env', 'ACPC_TEAMS_FILE') or (playbook_dir ~ '/../../icpc-image/ansible/teams.yml') }}"
+s3_dummy_volume_size_limit_mb: 1024

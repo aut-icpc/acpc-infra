@@ -1,0 +1,10 @@
+# Imported first by every playbook: says loudly what stage the servers are at (group_vars/all.yml).
+- name: Deployment stage
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Warn while this is not the contest deployment
+      ansible.builtin.debug:
+        msg: "{{ deployment_stage_note }}"
+      when: deployment_stage != 'contest'

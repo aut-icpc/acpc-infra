@@ -1,0 +1,108 @@
+- name: Warn that this print server is a stand-in
+  ansible.builtin.debug:
+    msg: >-
+      NOT FINAL: CUPS with a virtual PDF printer ({{ print_dummy_queue }}); jobs end up as PDF files
+      in {{ print_dummy_output_directory }} on {{ inventory_hostname }}. No real printer, no
+      accounting, no load test. See docs/control.md.
+
+- name: Install CUPS and the PDF printer (without cups-browsed, which announces printers)
+  ansible.builtin.apt:
+    name: [cups, printer-driver-cups-pdf]
+    install_recommends: false
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Stop and disable cups-browsed if something installed it
+  ansible.builtin.systemd_service:
+    name: cups-browsed
+    state: stopped
+    enabled: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Configure CUPS
+  ansible.builtin.copy:
+    dest: /etc/cups/cupsd.conf
+    owner: root
+    group: lp
+    mode: '0640'
+    backup: true
+    content: |
+      # Managed by Ansible (role print_dummy). NOT FINAL: see docs/control.md.
+      LogLevel warn
+      MaxLogSize 1m
+      Listen localhost:631
+      Listen {{ print_dummy_listen_address }}:631
+      Listen /run/cups/cups.sock
+      # Quiet on the network: no printer announcements.
+      Browsing No
+      BrowseLocalProtocols none
+      DefaultAuthType Basic
+      WebInterface No
+      <Location />
+        Order allow,deny
+        Allow localhost
+        Allow from {{ print_dummy_allow_from }}
+      </Location>
+      <Location /admin>
+        Order allow,deny
+        Allow localhost
+      </Location>
+      <Location /admin/conf>
+        AuthType Default
+        Require user @SYSTEM
+        Order allow,deny
+        Allow localhost
+      </Location>
+      <Policy default>
+        JobPrivateAccess default
+        JobPrivateValues default
+        SubscriptionPrivateAccess default
+        SubscriptionPrivateValues default
+        <Limit Create-Job Print-Job Print-URI Validate-Job Send-Document Cancel-Job Get-Jobs Get-Job-Attributes Get-Printer-Attributes Get-Printers>
+          Order allow,deny
+          Allow localhost
+          Allow from {{ print_dummy_allow_from }}
+        </Limit>
+        <Limit All>
+          AuthType Default
+          Require user @SYSTEM
+          Order deny,allow
+        </Limit>
+      </Policy>
+  register: print_dummy_cupsd
+
+- name: Start CUPS
+  ansible.builtin.systemd_service:
+    name: cups
+    state: "{{ 'restarted' if print_dummy_cupsd is changed else 'started' }}"
+    enabled: true
+  when: not ansible_check_mode
+
+- name: List the print queues
+  ansible.builtin.command: lpstat -p
+  register: print_dummy_queues
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Create the PDF queue
+  ansible.builtin.command:
+    argv: [lpadmin, -p, "{{ print_dummy_queue }}", -E, -v, "cups-pdf:/", -m, lsb/usr/cups-pdf/CUPS-PDF_opt.ppd,
+           -o, printer-is-shared=true, -D, "ACPC dummy printer (PDF files)"]
+  when: not ansible_check_mode and ('printer ' ~ print_dummy_queue ~ ' ') not in print_dummy_queues.stdout
+
+- name: Allow printing through UFW when it is active
+  ansible.builtin.command: "ufw allow from {{ print_dummy_allow_from }} to any port 631 proto tcp"
+  register: print_dummy_ufw
+  changed_when: "'Rule added' in print_dummy_ufw.stdout"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Check that the queue accepts jobs
+  ansible.builtin.command: lpstat -a {{ print_dummy_queue }}
+  register: print_dummy_state
+  changed_when: false
+  failed_when: "'accepting' not in print_dummy_state.stdout"
+  when: not ansible_check_mode

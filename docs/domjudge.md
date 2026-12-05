@@ -117,32 +117,62 @@ digest references; Compose uses `--pull missing`, so loaded images are not pulle
 
 ## Languages and compilers
 
-The judgehost image's submission chroot is DOMjudge's default (`dj_make_chroot` on Ubuntu 24.04):
-gcc, g++, make, the default JDK (OpenJDK 21) and PyPy3. **There is no Kotlin**, although the
-contestant image has kotlinc 1.9.24 (as ICPC's World Finals image does; DOMjudge's own World Finals
-setup copies kotlinc into the chroot). Only enable languages whose toolchain is in the chroot, and
-compare the versions with the contestant image.
+Judged as at the **ICPC World Finals 2026**: C, C++, Java, Kotlin and Python 3 (PyPy3), the same
+languages and flags, built into our images (aut-icpc/domjudge-2026, branch `acpc-2026`):
 
-Stock compile scripts of DOMjudge 9.0.2 (tag object `525f21b2`, commit `9798a810`), to recognise
-edits:
+| Language | Version (WF 2026 image) | Compile | Run |
+| --- | --- | --- | --- |
+| C | gcc 13.3.0 | `gcc -x c -g -O2 -std=gnu11 -static ... -lm` | |
+| C++ | g++ 13.3.0 | `g++ -x c++ -g -O2 -std=gnu++20 -static ...` | |
+| Java | OpenJDK 21.0.8 | `javac -encoding UTF-8 -sourcepath . -d .` | `-XX:+UseSerialGC -Xss64m -Xms/-Xmx` = memory limit |
+| Kotlin | 1.9.24 | `kotlinc -d .` | the same JVM flags |
+| Python 3 | PyPy3 7.3.15 (Python 3.9.18) | `pypy3 -m py_compile` | `pypy3` |
 
-| Release script | SHA-256 |
+Where the versions come from:
+
+* ICPC's **2026** image (`wf2026-2026-07-13`, Ubuntu 24.04.3) lists its packages at
+  image.icpc.global/wf2026/filesystem.manifest.amd64.txt: gcc-13 13.3.0-6ubuntu2~24.04, OpenJDK
+  21.0.8+9~us1-0ubuntu1~24.04.1, glibc 2.39-0ubuntu8.5. Its environment page still shows 2025's
+  versions (gcc 13.2.0, OpenJDK 21.0.4); the package list is the authority.
+* By Launchpad's publishing history, Ubuntu's archive held exactly those versions (and the rest of
+  the list, except an older kernel ICPC kept) only from 2025-09-10 to 2025-09-22. The judgehost's
+  submission environment is made from `snapshot.ubuntu.com` at **2025-09-15** (the workflow's
+  `UBUNTU_SNAPSHOT`), and the build fails unless gcc-13, g++-13, libstdc++-13-dev, OpenJDK 21 and
+  libc6-dev match ICPC's list exactly.
+* PyPy3 and Kotlin are not Ubuntu packages in ICPC's image, so their versions are the environment
+  page's (7.3.15, the only PyPy3 noble has; Kotlin 1.9.24, the same download and sha256 as the
+  contestant image's). The page is partly stale; check both against ICPC's image when possible.
+* DOMjudge's Docker image alone would judge with whatever Ubuntu has on build day and without
+  Kotlin: ICPC's World Finals judge on machines running ICPC's own image, and DOMjudge's World Finals
+  setup copies ICPC's kotlinc into the submission environment. The workflow does the same.
+
+The contestant image is still built on the **2025** World Finals image (gcc 13.2.0, OpenJDK 21.0.4;
+icpc-image README "Next steps": moving it to 2026). Until it moves, teams compile locally with
+slightly older versions than the judge; both are GCC 13 and Java 21.
+
+Compile scripts in the database, to recognise edits (C and C++ are ACPC's, the rest DOMjudge
+9.0.2's, tag object `525f21b2`, commit `9798a810`):
+
+| Script | SHA-256 |
 | --- | --- |
 | `judge/compile.sh` | `5355e83e19d9274a67cbff3b242c66f544d3a82bd07bf67ef0d4895b8b2b426d` |
-| `sql/files/defaultdata/c/run` | `b70ba1aa3f1a857179c53f48bb1d3ce385a5017dc489182f6ab245c0bcc8ba16` |
-| `sql/files/defaultdata/cpp/run` | `360e29556f2e544de22ac24b7db408584ebe9ff0c8ad55efa22dd7558df4c6cb` |
+| `sql/files/defaultdata/c/run` (ACPC) | `09349727fb8ad45b1efd6655c3ed5db3ca1246e22c4863f52183a7a9224d5690` |
+| `sql/files/defaultdata/cpp/run` (ACPC) | `712fe29c47b874faabeba7511fec596b1ad4206112ea3962056a351d3e6044b1` |
 | `sql/files/defaultdata/java_javac/run` | `30154689edf06de1283c2f75f4df7a30fca9a30fb6ae25eb254a66f0cbadaf54` |
 | `sql/files/defaultdata/java_javac_detect/run` | `18df43a2f3b87a70f80b400852182cc42e2360f0e2d2f9f2429af7dc1f46b269` |
 | `sql/files/defaultdata/py3/run` | `c93fe35ed64cf895e735478e6b7dd8140bef3df65659dd33a6f27fa9c78a7c74` |
 | `sql/files/defaultdata/kt/run` | `b366e8b3e1295f1e092414f7c7516d8e43511f8b2031bbd7f3e5561010bf3741` |
 
-The C and C++ scripts use `-Wall -O2 -static -pipe` and no `-std` (the compiler's default); Python
-3 runs on PyPy3. Every deployment writes `/opt/domjudge-compose/versions.txt` on each VM:
+Kotlin is enabled for submission and detects its main class like Java (DOMjudge's default: disabled,
+main class typed by the team). These settings are the defaults a new database starts with; on an
+existing database change them in the jury interface.
+
+Every deployment writes `/opt/domjudge-compose/versions.txt` on each VM:
 
 * acm1: image references and IDs, and every active compile script's DOMjudge MD5 and the SHA-256
   of each of its files as stored in the database (so edits made in the jury interface show).
 * acm2-4: image references and IDs, `compile.sh`'s SHA-256, the chroot's package list and
-  `--version` of gcc, g++, javac, java, python3 and pypy3 inside the chroot.
+  `--version` of gcc, g++, javac, java, python3, pypy3 and kotlinc inside the chroot.
 
 ```sh
 sudo cat /opt/domjudge-compose/versions.txt

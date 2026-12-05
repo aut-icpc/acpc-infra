@@ -1,3 +1,6 @@
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
 - name: Configure ACM servers
   hosts: acm
   gather_facts: false
@@ -57,3 +60,6 @@
 # Separate plays guarantee that the API is ready before workers are started.
 - name: Deploy DOMjudge services
   ansible.builtin.import_playbook: domjudge.yml
+
+- name: Set up the control VM (stand-in S3 and print servers)
+  ansible.builtin.import_playbook: control.yml

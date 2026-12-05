@@ -1,0 +1,23 @@
+# Managed by Ansible (role s3_dummy). NOT FINAL: see docs/control.md.
+name: {{ s3_dummy_project_name }}
+services:
+  seaweedfs:
+    image: {{ s3_dummy_image | to_json }}
+    restart: unless-stopped
+    command:
+      - server
+      - -dir=/data
+      - -master.volumeSizeLimitMB={{ s3_dummy_volume_size_limit_mb }}
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - {{ (s3_dummy_listen_address ~ ':' ~ s3_dummy_port ~ ':8333') | to_json }}
+    volumes:
+      - data:/data
+      - ./s3.json:/etc/seaweedfs/s3.json:ro
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+volumes:
+  data:

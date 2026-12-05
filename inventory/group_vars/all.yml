@@ -1,0 +1,8 @@
+# What these servers are for right now. "test": a first deployment so the contestant image can be
+# tested against real servers. DOMjudge is not stress-tested and S3 and printing are stand-ins
+# (README "Status"). Every playbook prints a warning while this is not "contest".
+deployment_stage: test
+deployment_stage_note: >-
+  TEST DEPLOYMENT, NOT FINAL. DOMjudge runs but has not been load- or stress-tested, and no contest
+  checks have been done; S3 (SeaweedFS) and printing (CUPS to PDF) are stand-ins. Do not use for a
+  contest. See README "Status".

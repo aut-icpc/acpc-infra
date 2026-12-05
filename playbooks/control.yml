@@ -1,0 +1,22 @@
+# The control VM (group control): stand-in S3 and print servers (NOT FINAL; docs/control.md).
+#   .venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
+- name: Set up the control VM
+  hosts: control
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+    - name: Gather server facts
+      ansible.builtin.setup:
+  roles:
+    - role: docker_compose
+      tags: [s3]
+    - role: s3_dummy
+      tags: [s3]
+    - role: print_dummy
+      tags: [print]

@@ -1,0 +1,53 @@
+# The control VM (vm.acm5): stand-in S3 and print servers
+
+**NOT FINAL.** These two exist so the contestant image can be tested against real servers and its
+work wrapped up (2026-12-05). Both need a proper choice, setup and tests before a contest.
+
+`playbooks/control.yml` (also run by `site.yml`) sets up group `control` (vm.acm5, the VM with the
+50 GB disk):
+
+```sh
+.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass --check --diff
+.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass
+.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass --tags s3     # or print
+```
+
+## S3: SeaweedFS (role `s3_dummy`)
+
+For the contestant image's team logins and backups (icpc-image README "Next build": one S3 user per
+team, its name and password; backups under `<bucket>/<team>/`).
+
+* `chrislusf/seaweedfs:4.56` pinned by digest, one container (`weed server` with S3), Compose project
+  `/opt/acpc-s3`, data in the volume `acpc-s3_data`. S3 at `http://198.18.130.15:8333`, bucket
+  `acpc-backup` (the image's `s3_bucket`).
+* Identities from the contestant image's `ansible/teams.yml` (gitignored there): give its path with
+  `-e s3_dummy_teams_file=PATH` or `ACPC_TEAMS_FILE=PATH`; by default `../icpc-image/ansible/teams.yml`
+  next to this repository. Each team: access key = name, secret = password, may read and write
+  `acpc-backup/<team>/*` only. Plus an admin key generated once on the VM
+  (`/opt/acpc-s3/secrets`, root only). A changed team list recreates the container.
+* MinIO, which the image's own test script (`live/minio.sh`) uses, is no longer on Docker Hub (its
+  open-source server is archived), so it cannot come through ArvanCloud's mirror.
+
+Not final, known gaps:
+
+* SeaweedFS checks List against the bucket only: a team can list **other teams' object names**
+  (not read them; the backups are also encrypted with each team's password).
+* One server, one disk, no backup of the backups, no monitoring, no load test with every team
+  uploading every 2 minutes, no TLS.
+* The choice of server is open (SeaweedFS, Garage, versitygw, RustFS, ...; icpc-image README
+  "Deferred").
+
+In the image: `s3_endpoint: http://198.18.130.15:8333` (icpc-image `ansible/group_vars/all.yml`).
+
+## Printing: CUPS to PDF (role `print_dummy`)
+
+* Ubuntu's `cups` and `printer-driver-cups-pdf` on the VM itself (no `cups-browsed`; browsing and
+  printer announcements off, so it is quiet on the network). Queue `acpc-dummy` at
+  `ipp://198.18.130.15:631/printers/acpc-dummy`, open to 198.18.0.0/16; jobs become PDF files in
+  `/var/spool/cups-pdf/` (remote jobs under `ANONYMOUS/`). No web interface; admin from localhost
+  only.
+* Try it from any machine with CUPS's client: `lp -h 198.18.130.15:631 -d acpc-dummy file.pdf`.
+
+Not final: no paper, no real printers, no per-team accounting or limits, no load test. The print
+design (how teams print, from the image or through DOMjudge, which the 9.0 submit client and the team
+interface can do) is open (icpc-image README "Deferred": the print script is not to be written yet).

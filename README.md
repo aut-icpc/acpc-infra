@@ -1,5 +1,20 @@
 # ACM infrastructure
 
+## Status
+
+**TEST DEPLOYMENT, NOT FINAL** (`deployment_stage: test` in `inventory/group_vars/all.yml`; every
+playbook prints this). Set up so the contestant image can be tested against real servers:
+
+| VM | Runs | State |
+| --- | --- | --- |
+| vm.acm1 | DOMjudge server, MariaDB, backups | runs, **not load- or stress-tested**, no contest checks done |
+| vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
+| vm.acm5 | S3 (SeaweedFS) and printing (CUPS to PDF) | **stand-ins** (docs/control.md) |
+
+Before a contest: stress-test DOMjudge (submissions from every team at once, judging throughput,
+the scoreboard under load), run the contest-day checklist, choose and set up the real S3 and print
+servers, then set `deployment_stage: contest`.
+
 Ansible is the source of truth for changes to `vm.acm1` through `vm.acm5`.
 Add future configuration as roles under `roles/`, invoke them from
 `playbooks/site.yml`, and put shared settings in `inventory/group_vars/acm.yml`.
@@ -194,3 +209,8 @@ checks require an apply. Services restart with Docker after reboot.
 See [DOMjudge operations and versions](docs/domjudge.md) for the images,
 what the role does and why, compile-script versions, languages, backups,
 restores and upgrades.
+
+## Control VM
+
+`playbooks/control.yml` puts stand-in S3 and print servers on vm.acm5: see
+[the control VM](docs/control.md).
