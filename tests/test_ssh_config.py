@@ -11,7 +11,7 @@ class ConfigTests(unittest.TestCase):
     def test_global_duplicates_removed_and_match_preserved(self):
         source = "Port 22\n  Port=2222\nPasswordAuthentication yes\nInclude /etc/ssh/sshd_config.d/*.conf\nMatch User backup\n  PasswordAuthentication yes\n"
         result = module.acm_sshd_config(source, [2222])
-        self.assertNotIn("Port 22", result)
+        self.assertNotIn("Port 22", result.splitlines())
         self.assertNotIn("Port=2222", result)
         self.assertIn("Include /etc/ssh/sshd_config.d/*.conf", result)
         self.assertIn("Match User backup\n  PasswordAuthentication yes", result)
