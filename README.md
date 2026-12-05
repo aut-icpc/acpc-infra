@@ -18,7 +18,8 @@ Put scripts in `jobs/`, then run them on all five servers:
 Put ordered chains of native Ansible tasks in `workflows/`. Use `--sudo` for
 root tasks or `--serial 1` to process one server at a time. See
 [running jobs](docs/running-jobs.md) for examples, arguments, previews, and
-the native Ansible commands behind the launcher.
+the native Ansible commands behind the launcher. The guide also shows how to
+feed the AUT login helper credentials securely through Ansible Vault.
 
 ## Setup
 
@@ -154,3 +155,33 @@ sudo /bin/sh /tmp/acm-ssh-<run-id>/rollback.sh
 
 If a migration fails, confirm which port is listening before retrying. Ansible
 never copies private keys to the servers.
+
+## DOMjudge with Docker Compose
+
+`playbooks/domjudge.yml` installs Docker Engine and Compose v2 on Ubuntu 24.04
+AMD64, then deploys DOMjudge **9.0.1**:
+
+| Host | Services |
+| --- | --- |
+| vm.acm1 | DOMserver at `http://198.18.130.11/`, persistent MariaDB |
+| vm.acm2–4 | Two judgehost containers per VM, bound to CPUs 1 and 2 |
+
+acm5 is outside the DOMjudge groups. Both DOMjudge images and MariaDB are pinned
+by digest. Database passwords are generated once on acm1. Ansible retrieves the
+judgehost credential from acm1 and installs it on the workers using root-only
+files and suppressed logs. No manual secret editing is needed on a fresh install.
+
+```sh
+.venv/bin/ansible-playbook playbooks/domjudge.yml --syntax-check
+.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --check --diff
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass
+```
+
+The main `site.yml` imports this deployment. Use the standalone playbook to deploy
+DOMjudge without running the SSH role. Check mode previews files and packages;
+image pulls, secret generation, Compose validation, startup, API and registration
+checks require an apply. Services restart with Docker after reboot.
+
+See [DOMjudge operations and versions](docs/domjudge.md) for compile-script
+versions, runtime compiler manifests, offline setup, backups and recovery.

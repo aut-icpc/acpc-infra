@@ -1,0 +1,37 @@
+- name: Read the existing judgehost credential from acm1
+  ansible.builtin.command:
+    cmd: docker compose --project-name {{ domjudge_project_name }} exec -T domserver cat /opt/domjudge/domserver/etc/restapi.secret
+    chdir: "{{ hostvars[domjudge_server_host].domjudge_directory | default(domjudge_directory) }}"
+  delegate_to: "{{ domjudge_server_host }}"
+  vars:
+    ansible_port: "{{ hostvars[domjudge_server_host].ssh_port }}"
+  register: domjudge_restapi_secret
+  changed_when: false
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - domjudge_judgehost_password | length == 0
+
+- name: Validate the generated credential file
+  ansible.builtin.assert:
+    that:
+      - "'NOTE(password-mismatch)' not in domjudge_restapi_secret.stdout"
+      - domjudge_restapi_secret.stdout_lines | reject('match', '^#') | reject('equalto', '') | list | length == 1
+      - (domjudge_restapi_secret.stdout_lines | reject('match', '^#') | reject('equalto', '') | first).split() | length == 4
+      - (domjudge_restapi_secret.stdout_lines | reject('match', '^#') | reject('equalto', '') | first).split()[2] == domjudge_judgehost_username
+    fail_msg: Repair the API account on acm1 or supply domjudge_judgehost_password from Vault.
+  no_log: true
+  when:
+    - not ansible_check_mode
+    - domjudge_judgehost_password | length == 0
+
+- name: Install the judgehost API credential
+  ansible.builtin.copy:
+    content: "{{ domjudge_judgehost_password if domjudge_judgehost_password | length > 0 else (domjudge_restapi_secret.stdout_lines | reject('match', '^#') | reject('equalto', '') | first).split()[3] }}"
+    dest: "{{ domjudge_directory }}/secrets/judgehost_password"
+    owner: root
+    group: root
+    mode: '0600'
+  register: domjudge_worker_secret
+  no_log: true
+  when: not ansible_check_mode

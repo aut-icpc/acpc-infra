@@ -1,0 +1,23 @@
+# Store aut_username and aut_password in an Ansible Vault file.
+- name: Get the remote user's home directory
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', user]
+
+- name: Run the AUT login helper with hidden credentials
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts.user_dir }}/scipts/aut_internet.py"
+      - --username
+      - "{{ aut_username }}"
+      - --password-stdin
+      - --yes
+    stdin: "{{ aut_password }}"
+    stdin_add_newline: true
+  register: aut_login_result
+  no_log: true
+
+- name: Report login result without exposing credentials
+  ansible.builtin.debug:
+    msg: "AUT login completed on {{ inventory_hostname }}."
+  when: not (aut_login_result.failed | default(false))
+  no_log: true

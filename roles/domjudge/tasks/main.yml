@@ -1,0 +1,148 @@
+- name: Validate deployment settings
+  ansible.builtin.assert:
+    that:
+      - domjudge_component in ['server', 'judgehost']
+      - domjudge_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
+      - domjudge_base_url is match('^https?://.+/$')
+      - domjudge_directory is match('^/[a-zA-Z0-9/_-]+$')
+      - domjudge_project_name is match('^[a-z0-9][a-z0-9_-]+$')
+      - groups.domjudge_servers == [domjudge_server_host]
+
+- name: Validate judgehost CPU assignments
+  ansible.builtin.assert:
+    that:
+      - domjudge_daemon_ids | length > 0
+      - domjudge_daemon_ids | unique | length == domjudge_daemon_ids | length
+      - item is integer
+      - item >= 0
+      - item < ansible_facts.processor_vcpus
+      - ansible_facts.kernel is version('5.19', '>=')
+  loop: "{{ domjudge_daemon_ids }}"
+  when: domjudge_component == 'judgehost'
+
+- name: Inspect cgroup v2 controllers
+  ansible.builtin.slurp:
+    src: /sys/fs/cgroup/cgroup.controllers
+  register: domjudge_controllers
+  when: domjudge_component == 'judgehost'
+
+- name: Require cgroup v2 CPU, cpuset and memory support
+  ansible.builtin.assert:
+    that:
+      - "'cpu' in (domjudge_controllers.content | b64decode).split()"
+      - "'cpuset' in (domjudge_controllers.content | b64decode).split()"
+      - "'memory' in (domjudge_controllers.content | b64decode).split()"
+  when: domjudge_component == 'judgehost'
+
+- name: Inspect the submission UID on the host
+  ansible.builtin.command:
+    argv: [getent, passwd, "{{ domjudge_run_uid_gid | string }}"]
+  register: domjudge_submission_uid
+  changed_when: false
+  failed_when: domjudge_submission_uid.rc not in [0, 2]
+  check_mode: false
+  when: domjudge_component == 'judgehost'
+
+- name: Require an unused submission UID
+  ansible.builtin.assert:
+    that: domjudge_submission_uid.rc == 2
+    fail_msg: Choose an unused domjudge_run_uid_gid before running privileged workers.
+  when: domjudge_component == 'judgehost'
+
+- name: Create root-owned deployment directories
+  ansible.builtin.file:
+    path: "{{ domjudge_directory }}/{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+  loop: ['', secrets]
+
+- name: Prepare component secrets
+  ansible.builtin.include_tasks: "{{ domjudge_component }}.yml"
+
+- name: Render the Compose project
+  ansible.builtin.template:
+    src: "{{ domjudge_component }}.compose.yml.j2"
+    dest: "{{ domjudge_directory }}/compose.yml"
+    owner: root
+    group: root
+    mode: '0600'
+  register: domjudge_compose_file
+
+- name: Install the version reporting script
+  ansible.builtin.copy:
+    src: versions.sh
+    dest: "{{ domjudge_directory }}/versions.sh"
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Explain check-mode limitations
+  ansible.builtin.debug:
+    msg: Compose files are previewed; secrets, image pulls, container startup and runtime checks run only on apply.
+  when: ansible_check_mode
+
+- name: Validate and converge containers
+  when: not ansible_check_mode
+  block:
+    - name: Validate Compose configuration
+      ansible.builtin.command: docker compose --project-name {{ domjudge_project_name }} config --quiet
+      args:
+        chdir: "{{ domjudge_directory }}"
+      changed_when: false
+
+    - name: Start services and wait for health
+      ansible.builtin.command:
+        cmd: >-
+          docker compose --project-name {{ domjudge_project_name }} --progress plain
+          up --detach --wait --wait-timeout {{ domjudge_wait_timeout }} --pull missing
+          {{ '--force-recreate' if (domjudge_worker_secret.changed | default(false)) else '' }}
+        chdir: "{{ domjudge_directory }}"
+      register: domjudge_compose_up
+      changed_when: >-
+        (domjudge_compose_up.stdout ~ domjudge_compose_up.stderr)
+        is search('Creating|Created|Starting|Started|Recreating|Recreated')
+      no_log: true
+
+    - name: Verify the public API
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/info"
+        status_code: 200
+      register: domjudge_api
+      retries: 12
+      delay: 5
+      until: domjudge_api.status | default(0) == 200
+
+    - name: Collect deployed compiler and compile-script versions
+      ansible.builtin.command:
+        argv: ['{{ domjudge_directory }}/versions.sh', '{{ domjudge_project_name }}', '{{ domjudge_component }}']
+        chdir: "{{ domjudge_directory }}"
+      register: domjudge_versions
+      changed_when: false
+
+    - name: Verify each worker registered with the DOMserver
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/judgehosts?hostname={{ inventory_hostname | replace('.', '-') }}-judge-{{ item }}"
+        url_username: "{{ domjudge_judgehost_username }}"
+        url_password: "{{ domjudge_judgehost_password if domjudge_judgehost_password | length > 0 else (domjudge_restapi_secret.stdout_lines | reject('match', '^#') | reject('equalto', '') | first).split()[3] }}"
+        force_basic_auth: true
+        return_content: true
+        status_code: 200
+      register: domjudge_registered_worker
+      until: >-
+        domjudge_registered_worker.status | default(0) == 200 and
+        domjudge_registered_worker.json | default([]) | length == 1
+      retries: 12
+      delay: 5
+      loop: "{{ domjudge_daemon_ids }}"
+      no_log: true
+      when: domjudge_component == 'judgehost'
+
+    - name: Save the deployed version manifest
+      ansible.builtin.copy:
+        content: "{{ domjudge_versions.stdout }}\n"
+        dest: "{{ domjudge_directory }}/versions.txt"
+        owner: root
+        group: root
+        mode: '0644'

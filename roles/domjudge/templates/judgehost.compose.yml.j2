@@ -1,0 +1,33 @@
+name: {{ domjudge_project_name }}
+services:
+{% for daemon_id in domjudge_daemon_ids %}
+  judgehost-{{ daemon_id }}:
+    image: {{ domjudge_judgehost_image | to_json }}
+    hostname: {{ inventory_hostname | replace('.', '-') }}-judge
+    restart: unless-stopped
+    privileged: true
+    cgroup: host
+    stop_grace_period: 60s
+    environment:
+      CONTAINER_TIMEZONE: {{ domjudge_timezone | to_json }}
+      DOMSERVER_BASEURL: {{ domjudge_base_url | to_json }}
+      JUDGEDAEMON_USERNAME: {{ domjudge_judgehost_username | to_json }}
+      JUDGEDAEMON_PASSWORD_FILE: /run/secrets/judgehost_password
+      DAEMON_ID: "{{ daemon_id }}"
+      RUN_USER_UID_GID: "{{ domjudge_run_uid_gid }}"
+    secrets: [judgehost_password]
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    healthcheck:
+      test: [CMD-SHELL, "pgrep -u domjudge -f '/opt/domjudge/judgehost/bin/judgedaemon' >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 12
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+{% endfor %}
+secrets:
+  judgehost_password:
+    file: ./secrets/judgehost_password

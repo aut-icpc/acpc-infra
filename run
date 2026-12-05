@@ -17,6 +17,8 @@ def main():
     parser.add_argument('--limit', help='Ansible host pattern, e.g. vm.acm1 or vm.acm2:vm.acm3')
     parser.add_argument('--serial', default='100%', help='Hosts per batch: default all, or e.g. 1 or 50%%')
     parser.add_argument('--sudo', action='store_true', help='Use sudo and prompt for its password')
+    parser.add_argument('-v', '--verbose', action='count', default=0,
+                        help='Increase Ansible verbosity; repeat up to four times')
     parser.add_argument('--check', action='store_true', help='Ansible check mode; arbitrary scripts are usually skipped')
     parser.add_argument('--list-hosts', action='store_true', help='Show selected hosts without running tasks')
     parser.add_argument('--executable', help='Script interpreter on the server, e.g. python3 or /bin/bash')
@@ -32,8 +34,8 @@ def main():
     source = (folder / args.file).resolve()
     if not source.is_relative_to(folder.resolve()) or not source.is_file():
         parser.error(f'File must exist inside {folder}: {args.file}')
-    if args.workflow and (args.args or args.executable or args.chdir or args.creates):
-        parser.error('For workflows, put arguments, chdir, executable and creates in the YAML tasks; use -e for variables.')
+    if args.workflow and (args.executable or args.chdir or args.creates):
+        parser.error('For workflows, put executable, chdir and creates in the YAML tasks.')
     ansible = root / '.venv/bin/ansible-playbook'
     if not ansible.is_file():
         parser.error('Ansible is missing. Follow README.md Setup to install .venv first.')
@@ -47,10 +49,14 @@ def main():
             if getattr(args, option) is not None:
                 variables['job_' + option] = getattr(args, option)
     command = [str(ansible), 'playbooks/run.yml']
+    if args.workflow:
+        # Pass normal ansible-playbook options after the workflow filename.
+        command.extend(args.args)
     if args.limit:
         command += ['--limit', args.limit]
     if args.sudo:
         command += ['--become', '--ask-become-pass']
+    command += ['-v'] * min(args.verbose, 4)
     if args.check:
         command += ['--check', '--diff']
     if args.list_hosts:

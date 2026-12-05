@@ -15,6 +15,7 @@
     src: aut_internet.py
     dest: "{{ user_scripts_directory }}/aut_internet.py"
     mode: '0755'
+    backup: true
     validate: >-
       /usr/bin/python3 -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' %s
   become: false

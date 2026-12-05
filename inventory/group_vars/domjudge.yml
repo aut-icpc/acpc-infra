@@ -1,0 +1,13 @@
+# Latest stable release verified at https://www.domjudge.org/download on 2026-11-03.
+domjudge_version: "9.0.1"
+# Tag digests resolved from Docker Hub on 2026-11-03; upstream rebuilds tags.
+domjudge_domserver_image: "domjudge/domserver:{{ domjudge_version }}@sha256:e9704bdae8e08440eb0042c9817116dc9767a511f577e9318c4f0710ad5b5727"
+domjudge_judgehost_image: "domjudge/judgehost:{{ domjudge_version }}@sha256:86ac73600ebc673d5625bd2ec041eb92c24284773a7fb7d51ecc3adeb31969a4"
+domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
+domjudge_server_host: vm.acm1
+domjudge_listen_address: "198.18.130.11"
+domjudge_http_port: 80
+domjudge_base_url: "http://{{ hostvars[domjudge_server_host].ansible_host }}:{{ domjudge_http_port }}/"
+domjudge_timezone: Asia/Tehran
+# DAEMON_ID also selects a CPU: reserve CPU 0 for OS work.
+domjudge_daemon_ids: [1, 2]

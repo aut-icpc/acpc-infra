@@ -1,0 +1,32 @@
+- name: Deploy the DOMjudge control plane
+  hosts: domjudge_servers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [domjudge]
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+    - name: Gather server facts
+      ansible.builtin.setup:
+  roles:
+    - role: docker_compose
+    - role: domjudge
+      domjudge_component: server
+
+- name: Deploy DOMjudge workers
+  hosts: domjudge_judgehosts
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  tags: [domjudge]
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+    - name: Gather server facts
+      ansible.builtin.setup:
+  roles:
+    - role: docker_compose
+    - role: domjudge
+      domjudge_component: judgehost

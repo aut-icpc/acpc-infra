@@ -1,0 +1,7 @@
+- name: Generate persistent database passwords on the server
+  ansible.builtin.shell: "umask 077; openssl rand -hex 32 > {{ (domjudge_directory ~ '/secrets/' ~ item) | quote }}"
+  args:
+    creates: "{{ domjudge_directory }}/secrets/{{ item }}"
+  loop: [mysql_root_password, mysql_password]
+  no_log: true
+  when: not ansible_check_mode

@@ -53,3 +53,7 @@
       delegate_to: localhost
       become: false
       when: not ansible_check_mode
+
+# Separate plays guarantee that the API is ready before workers are started.
+- name: Deploy DOMjudge services
+  ansible.builtin.import_playbook: domjudge.yml

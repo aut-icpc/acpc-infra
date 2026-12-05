@@ -1,0 +1,4 @@
+# Ubuntu's packages provide Docker Engine and the Compose v2 CLI plugin.
+# Set false for machines provisioned with offline packages or Docker CE.
+docker_compose_install_packages: true
+docker_compose_packages: [docker.io, docker-compose-v2, openssl]

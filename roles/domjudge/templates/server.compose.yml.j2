@@ -1,0 +1,56 @@
+name: {{ domjudge_project_name }}
+services:
+  mariadb:
+    image: {{ domjudge_mariadb_image | to_json }}
+    restart: unless-stopped
+    command: [--max-connections=300]
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      MYSQL_DATABASE: domjudge
+      MYSQL_USER: domjudge
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+    secrets: [mysql_root_password, mysql_password]
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    logging: &logging
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+  domserver:
+    image: {{ domjudge_domserver_image | to_json }}
+    restart: unless-stopped
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      CONTAINER_TIMEZONE: {{ domjudge_timezone | to_json }}
+      MYSQL_HOST: mariadb
+      MYSQL_DATABASE: domjudge
+      MYSQL_USER: domjudge
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root_password
+      FPM_MAX_CHILDREN: {{ domjudge_fpm_max_children | string | to_json }}
+    secrets: [mysql_root_password, mysql_password]
+    ports:
+      - {{ (domjudge_listen_address ~ ':' ~ domjudge_http_port ~ ':80') | to_json }}
+    volumes:
+      - domserver_etc:/opt/domjudge/domserver/etc
+    healthcheck:
+      test: [CMD, /scripts/bin/healthcheck]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 24
+    logging: *logging
+secrets:
+  mysql_root_password:
+    file: ./secrets/mysql_root_password
+  mysql_password:
+    file: ./secrets/mysql_password
+volumes:
+  mariadb_data:
+  domserver_etc:

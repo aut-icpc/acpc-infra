@@ -9,6 +9,7 @@ shebang such as `#!/usr/bin/env bash` or `#!/usr/bin/env python3`. Then run:
 ./run --limit vm.acm1 hello.sh --label 'one server'
 ./run --serial 1 hello.sh
 ./run --sudo hello.sh
+./run --sudo -vvv hello.sh            # Detailed Ansible connection/task logs
 ./run --executable python3 my_script.py --option value
 ./run --chdir /tmp --creates /tmp/my-job.done my_script.sh
 ```
@@ -122,3 +123,33 @@ References: [script](https://docs.ansible.com/projects/ansible/latest/collection
 [command](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/command_module.html),
 [shell](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/shell_module.html),
 [linear strategy](https://docs.ansible.com/projects/ansible-core/devel/collections/ansible/builtin/linear_strategy.html).
+
+## Feed the AUT helper credentials through Ansible
+
+The installed `~/scipts/aut_internet.py` keeps its normal interactive mode over
+SSH. It also accepts a username and password on stdin for an Ansible workflow;
+the password never appears in the command arguments or task output. Put the
+credentials in a local, encrypted Ansible Vault file, never in the repository:
+
+```sh
+.venv/bin/ansible-vault create ~/.config/acm/aut-login.yml
+```
+
+Enter these YAML values in the editor and save:
+
+```yaml
+aut_username: your_username
+aut_password: your_password
+```
+
+Run the workflow on all five servers, entering the Vault password when asked:
+
+```sh
+./run --workflow aut-internet-login.yml \
+  -e @~/.config/acm/aut-login.yml --ask-vault-pass
+```
+
+The workflow hides credential-bearing task output. Each server logs in
+separately using the same AUT account, and stores its cookies in that user's
+home. Since the script passes `--yes`, it confirms the account switch on each
+server. Use `--limit vm.acm1` to target a single server.

@@ -155,7 +155,7 @@ def normalized(username):
     return value[:-10] if value.endswith("@aut.ac.ir") else value
 
 
-def run(portal, status_only=False):
+def run(portal, status_only=False, username=None, password=None, confirm=False):
     page, url = portal.request(PORTAL)
     if page.state == "unknown":
         raise RuntimeError("Unrecognized portal page; login state cannot be confirmed.")
@@ -169,7 +169,7 @@ def run(portal, status_only=False):
     switching = page.state == "logged_in"
     prompt = ("Log out this machine and log in with new credentials? [y/N]: "
               if switching else "Log in now? [Y/n]: ")
-    answer = input(prompt).strip().lower()
+    answer = "yes" if confirm else input(prompt).strip().lower()
     if (switching and answer not in ("y", "yes")) or (
         not switching and answer not in ("", "y", "yes")
     ):
@@ -177,12 +177,15 @@ def run(portal, status_only=False):
         return 0
 
     # Gather credentials before logout so cancelling the prompt preserves access.
-    user = input("AUT username (before @aut.ac.ir): ").strip()
+    user = (username if username is not None else input(
+        "AUT username (before @aut.ac.ir): "
+    )).strip()
     if user.lower().endswith("@aut.ac.ir"):
         user = user[:-10]
     if not re.fullmatch(r"[A-Za-z0-9_.+-]+", user):
         raise RuntimeError("Enter a valid AUT username; session unchanged.")
-    password = getpass.getpass("AUT password: ")
+    if password is None:
+        password = getpass.getpass("AUT password: ")
     if not password:
         raise RuntimeError("Empty password; session unchanged.")
 
@@ -213,9 +216,20 @@ def run(portal, status_only=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--status", action="store_true", help="Check only; never log in or out")
+    parser.add_argument("--username", help="AUT username for non-interactive use")
+    parser.add_argument("--password-stdin", action="store_true", help="Read the password from standard input")
+    parser.add_argument("--yes", action="store_true", help="Confirm login or account switch")
     args = parser.parse_args()
-    if not args.status and not sys.stdin.isatty():
+    noninteractive = args.username is not None or args.password_stdin or args.yes
+    if noninteractive and not (args.username and args.password_stdin and args.yes):
+        parser.error("Non-interactive login requires --username, --password-stdin, and --yes together.")
+    if args.status and noninteractive:
+        parser.error("--status cannot be combined with login options.")
+    if not args.status and not noninteractive and not sys.stdin.isatty():
         parser.error("Run interactively in a terminal, or use --status.")
+    password = sys.stdin.readline().rstrip("\r\n") if args.password_stdin else None
+    if args.password_stdin and not password:
+        parser.error("No password was received on standard input.")
     os.umask(0o077)
     try:
         with open(Path.home() / ".aut-internet.lock", "a") as lock:
@@ -224,7 +238,10 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("Another copy of this script is running.")
-            return run(Portal(Path.home() / ".aut-cookies"), args.status)
+            return run(
+                Portal(Path.home() / ".aut-cookies"), args.status,
+                username=args.username, password=password, confirm=args.yes,
+            )
     except (KeyboardInterrupt, EOFError):
         print("\nCancelled.", file=sys.stderr)
         return 130
