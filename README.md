@@ -38,6 +38,13 @@ feed the AUT login helper credentials securely through Ansible Vault.
 
 ## Setup
 
+The inventory is local: copy `inventory/hosts.yml.example` to `inventory/hosts.yml` (gitignored) and
+fill in the VMs' real addresses, the SSH user and port, and the contest network. Addresses in this
+repository's docs (198.18.x.y) and the port 2222 are placeholders. Secrets (AUT login, sudo password)
+go in an Ansible Vault file outside the repository, e.g. `~/.config/acm/secrets.yml`
+(`aut_username`, `aut_password`, `ansible_become_password`), passed with
+`-e @~/.config/acm/secrets.yml --ask-vault-pass`.
+
 Requires Python 3.12+ locally, Python 3 on the servers, the existing trusted SSH
 host keys, `~/.ssh/acm_ansible`, and sudo access as `sshuser` for root tasks.
 
