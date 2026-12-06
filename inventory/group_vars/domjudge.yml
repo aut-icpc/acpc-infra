@@ -18,8 +18,9 @@ domjudge_http_port: 80
 domjudge_base_url: "http://{{ hostvars[domjudge_server_host].ansible_host }}:{{ domjudge_http_port }}/"
 # HTTPS for the contest PCs and staff (docs/domjudge.md, "HTTPS"): a TLS proxy on port 443 in front of the
 # DOMserver, with a certificate from ACPC's CA. The CA and the certificates live in the contestant image's
-# private repository (aut-icpc/ACM-Contest-Image, pki/), the keys vault-encrypted with this repository's
-# vault password; ACPC_PKI_DIR points at that pki/ directory if it is not next to this checkout.
+# private repository (aut-icpc/ACM-Contest-Image, pki/), the keys vault-encrypted with the PKI's own vault
+# password (vault ID acpc-pki: --vault-id acpc-pki@FILE); ACPC_PKI_DIR points at that pki/ directory if it is
+# not next to this checkout.
 domjudge_tls_enabled: true
 acpc_pki_dir: "{{ lookup('env', 'ACPC_PKI_DIR') or (playbook_dir ~ '/../../icpc-image/pki') }}"
 domjudge_tls_cert_file: "{{ acpc_pki_dir }}/judge.crt"

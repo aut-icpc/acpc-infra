@@ -223,7 +223,8 @@ and backup key, would cross the lab network in clear text: from `submit` and fro
   Otherwise it sends nothing and the team sees an error (502).
 - **The certificate** comes from ACPC's own CA, kept in the contestant image's private repository
   (aut-icpc/ACM-Contest-Image, `pki/`, its README): `ca.crt`, `judge.crt`, and their keys encrypted
-  with **this repository's vault password**. Not here: this repository is public, and the certificate
+  with **the PKI's own vault password** (vault ID `acpc-pki`; not anyone's personal vault, which holds
+  their own logins). Not here: this repository is public, and the certificate
   names acm1's address. The playbook reads that directory from a checkout of the image repository next to
   this one (`../icpc-image/pki`), or from `ACPC_PKI_DIR`. It copies the certificate, its key (decrypted
   on the way, root-only on acm1) and the CA to `/opt/domjudge-compose/tls/`.
@@ -236,12 +237,12 @@ and backup key, would cross the lab network in clear text: from `submit` and fro
   renew yearly. Port 80 stays open, so DOMjudge is still reachable over HTTP from the network: the contest
   PCs' firewall allows only 443, and staff should use `https://`.
 
-Procedures (the vault password in a file only for the session, as in "Credentials"):
+Procedures (the PKI's vault password in a file only for the session):
 
 ```sh
 # 0. Once: the image repository next to this one (or export ACPC_PKI_DIR=/path/to/icpc-image/pki)
 git clone https://github.com/aut-icpc/ACM-Contest-Image.git ../icpc-image
-umask 077; read -rs p; printf '%s\n' "$p" > /tmp/acm-vault-pass; unset p
+umask 077; read -rs p; printf '%s\n' "$p" > /tmp/acpc-pki-pass; unset p    # the PKI's vault password
 
 # 1. A certificate for acm1 (first time, yearly, or when its address changes), in the image repository:
 ../icpc-image/pki/pki.sh check            # what exists, what expires
@@ -249,12 +250,13 @@ umask 077; read -rs p; printf '%s\n' "$p" > /tmp/acm-vault-pass; unset p
 #    commit and push pki/judge.crt and pki/judge.key.vault there, so the others have it
 
 # 2. Deploy it (the VMs need AUT's portal for the first pull of the nginx image):
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-password-file /tmp/acm-vault-pass --limit vm.acm1
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-id acpc-pki@/tmp/acpc-pki-pass --limit vm.acm1
+#    (add your own vault's options, e.g. -e @~/.config/acm/secrets.yml --vault-id default@prompt, if needed)
 
 # 3. Check from any machine with the image repository:
 curl --cacert ../icpc-image/pki/ca.crt https://<acm1's address>/api/v4/info
 
-rm -f /tmp/acm-vault-pass
+rm -f /tmp/acpc-pki-pass
 ```
 
 Deploy HTTPS on acm1 **before** giving the contest PCs an image whose `contest_upstream` is `https://`:
