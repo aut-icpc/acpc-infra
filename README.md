@@ -64,7 +64,11 @@ Small:
 
 12. Confirm PyPy3 and Kotlin against ICPC's 2026 image (their package list does not include them).
 13. Optional: an org admin makes the GHCR packages public (Docker Hub covers it meanwhile).
-14. When all is done: `deployment_stage: contest`.
+14. **TODO (2026-12-06): a login record service**: contest PCs report each team login (team name, MAC
+    address, time, image version) and it is logged, so staff see who sits where. Not designed yet; likely
+    on vm.acm5 next to the print server, with the same signed requests (contestant image README, "Remaining
+    work", item 7).
+15. When all is done: `deployment_stage: contest`.
 
 Notes for running it: AUT's portal keeps only two or three devices of one account online (the oldest is
 logged out), so log in only the VMs that download, two at a time (`./run --workflow aut-internet-login.yml`).
