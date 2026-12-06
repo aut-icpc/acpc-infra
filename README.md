@@ -34,7 +34,10 @@ Before any real use:
 The stand-ins on vm.acm5 (docs/control.md):
 
 6. S3: choose and set up the real server (per-team isolation including listing, storage, a copy of the
-   backups, a load test with every team uploading every 2 minutes).
+   backups, a load test with every team uploading every 2 minutes). Storage: the contestant image keeps at
+   most 400 MiB per team at the peak (checkpoints of at most 100 MiB before compression, in chains of a full
+   one and small increments, 2 chains kept), so about 28 GiB for 70 teams in the worst case; real teams need a
+   few MB. Teams of other days add up unless the bucket is cleared in between.
 7. Printing: the design (from the image or through DOMjudge), the real printers, limits per team.
 
 Robustness:
