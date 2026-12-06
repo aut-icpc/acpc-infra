@@ -7,7 +7,7 @@ playbook prints this). Set up so the contestant image can be tested against real
 
 | VM | Runs | State |
 | --- | --- | --- |
-| vm.acm1 | DOMjudge server, MariaDB, backups | runs, **not load- or stress-tested**, no contest checks done |
+| vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | runs, **not load- or stress-tested**, no contest checks done |
 | vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
 | vm.acm5 | S3 (SeaweedFS) and printing (CUPS to PDF) | **stand-ins** (docs/control.md) |
 
@@ -16,8 +16,9 @@ Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` act
 against these servers end to end (team login checked by S3, backup uploaded, C++ and Kotlin submitted
 with the image's `submit`: AC). For that test the demo contest has a team and user `team01` (the image's
 test team, same password), made through the API by hand: remove them before real use. On 2026-12-06 the
-demo contest was restarted through the API (`start_time` with `force`; it runs until 15:08 +03:30 that day)
-and the image's `submit` was judged AC in all five languages.
+demo contest was restarted through the API (`start_time` with `force`; it ran until 15:08 +03:30 that day;
+reopen it the same way for later tests) and the image's `submit` was judged AC in all five languages; then
+HTTPS was deployed on acm1 (item 11).
 
 ### Remaining work (2026-12-05)
 

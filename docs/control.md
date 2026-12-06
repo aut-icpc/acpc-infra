@@ -56,5 +56,6 @@ Tested 2026-12-05: a job sent from another machine came out as
 `/var/spool/cups-pdf/ANONYMOUS/printtest-job_1.pdf`.
 
 Not final: no paper, no real printers, no per-team accounting or limits, no load test. The print
-design (how teams print, from the image or through DOMjudge, which the 9.0 submit client and the team
-interface can do) is open (icpc-image README "Deferred": the print script is not to be written yet).
+design is settled (2026-12-06): an API of our own on this VM, port 8631, with the client `printfile` in the
+contestant image (its `docs/print-api.md`). This CUPS queue is where that server will send jobs in tests;
+the server itself is not written yet (README item 7).
