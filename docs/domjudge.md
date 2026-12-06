@@ -236,7 +236,11 @@ and backup key, would cross the lab network in clear text: from `submit` and fro
 - **Tested** (2026-12-06, rootless podman, the rendered configuration with nginx 1.30 and the contestant
   image's nginx, a throwaway CA): the right certificate passes, with `Host`, scheme, port and the client's
   address handed on; an impostor certificate or a wrong name gives the PC a 502; plain HTTP on 443 gets
-  400. Not yet deployed on acm1.
+  400. **Deployed on acm1 2026-12-06** (the DOMserver and MariaDB kept running; only `tls` started):
+  `api/v4/info` answers over HTTPS with the certificate checked against the CA, by address and by
+  `judge.acpc.internal`, and is refused without the CA; HTTP still answers. A request as the contest PCs'
+  nginx sends it (`Host: contest`, the browser's scheme) gets DOMjudge's links with that scheme
+  (`http://contest/api/doc`; the login redirect to `http://contest/login`).
 - **Costs:** a second container on acm1 and one more image to pull (nginx, about 20 MB); a certificate to
   renew yearly. Port 80 stays open, so DOMjudge is still reachable over HTTP from the network: the contest
   PCs' firewall allows only 443, and staff should use `https://`.

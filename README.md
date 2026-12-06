@@ -53,11 +53,10 @@ Robustness:
 9. Move the SSH settings into `/etc/ssh/sshd_config.d/`: an `openssh-server` upgrade replaced
    `sshd_config` on acm1 on 2026-11-16.
 10. Replace the Ansible SSH key (`~/.ssh/acm_ansible`; it was sent over Telegram).
-11. **HTTPS for DOMjudge: built 2026-12-06, not deployed yet** (docs/domjudge.md, "HTTPS"): a TLS proxy
+11. **HTTPS for DOMjudge: deployed on acm1 2026-12-06** (docs/domjudge.md, "HTTPS"): a TLS proxy
     on acm1 with a certificate from ACPC's CA, which lives in the contestant image's private repository
     (the private repository aut-icpc/acpc-pki, keys encrypted with the PKI's own vault password, vault ID
-    `acpc-pki`). Left: the CA and acm1's certificate, then deploying acm1
-    (before the image switches to `https://`).
+    `acpc-pki`). Left: renew the certificate yearly (`pki.sh check`); the judgehosts stay on HTTP.
     A public name (last year: `daavar.ce.aut.ac.ir`) and monitoring, if wanted.
 
 Small:

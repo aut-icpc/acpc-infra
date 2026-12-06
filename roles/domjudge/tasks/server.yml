@@ -58,13 +58,21 @@
   register: domjudge_tls_conf
   when: domjudge_tls_enabled
 
-- name: Check that the certificate is valid for the server's address
+# Two calls: OpenSSL 3.0 (Ubuntu 24.04) prints nothing for -checkip when -checkend is given too
+- name: Check that the certificate is for the server's address
   ansible.builtin.command:
-    argv: [openssl, x509, -in, "{{ domjudge_directory }}/tls/server.crt", -noout, -checkip, "{{ domjudge_listen_address }}", -checkend, "1209600"]
-  register: domjudge_tls_cert_check
+    argv: [openssl, x509, -in, "{{ domjudge_directory }}/tls/server.crt", -noout, -checkip, "{{ domjudge_listen_address }}"]
+  register: domjudge_tls_cert_ip
   changed_when: false
   failed_when: >-
-    domjudge_tls_cert_check.rc != 0 or
-    'does match certificate' not in domjudge_tls_cert_check.stdout
+    domjudge_tls_cert_ip.rc != 0 or
+    (domjudge_tls_cert_ip.stdout is not search('does match certificate'))
+  check_mode: false
+  when: domjudge_tls_enabled and not ansible_check_mode
+
+- name: Check that the certificate is valid for 14 more days
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ domjudge_directory }}/tls/server.crt", -noout, -checkend, "1209600"]
+  changed_when: false
   check_mode: false
   when: domjudge_tls_enabled and not ansible_check_mode
