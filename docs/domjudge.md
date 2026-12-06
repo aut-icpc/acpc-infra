@@ -221,12 +221,12 @@ and backup key, would cross the lab network in clear text: from `submit` and fro
 - **The contest PCs** keep using `http://contest` on the PC itself. Only the PC's nginx talks to acm1,
   over TLS, and it accepts only a certificate from ACPC's CA with the name `judge.acpc.internal`.
   Otherwise it sends nothing and the team sees an error (502).
-- **The certificate** comes from ACPC's own CA, kept in the contestant image's private repository
-  (aut-icpc/ACM-Contest-Image, `pki/`, its README): `ca.crt`, `judge.crt`, and their keys encrypted
+- **The certificate** comes from ACPC's own CA, kept in the private repository **aut-icpc/acpc-pki**
+  (its README has the procedures): `ca.crt`, `judge.crt`, and their keys encrypted
   with **the PKI's own vault password** (vault ID `acpc-pki`; not anyone's personal vault, which holds
   their own logins). Not here: this repository is public, and the certificate
-  names acm1's address. The playbook reads that directory from a checkout of the image repository next to
-  this one (`../icpc-image/pki`), or from `ACPC_PKI_DIR`. It copies the certificate, its key (decrypted
+  names acm1's address. The playbook reads it from a checkout next to this repository (`../acpc-pki`), or
+  from `ACPC_PKI_DIR`. It copies the certificate, its key (decrypted
   on the way, root-only on acm1) and the CA to `/opt/domjudge-compose/tls/`.
 - **Checks on every run:** the certificate must match acm1's address and be valid for 14 more days;
   after start, `api/v4/info` must answer over HTTPS with the certificate checked against the CA.
@@ -244,21 +244,21 @@ and backup key, would cross the lab network in clear text: from `submit` and fro
 Procedures (the PKI's vault password in a file only for the session):
 
 ```sh
-# 0. Once: the image repository next to this one (or export ACPC_PKI_DIR=/path/to/icpc-image/pki)
-git clone https://github.com/aut-icpc/ACM-Contest-Image.git ../icpc-image
+# 0. Once: the PKI next to this repository (or export ACPC_PKI_DIR=/path/to/acpc-pki)
+git clone https://github.com/aut-icpc/acpc-pki.git ../acpc-pki
 umask 077; read -rs p; printf '%s\n' "$p" > /tmp/acpc-pki-pass; unset p    # the PKI's vault password
 
 # 1. A certificate for acm1 (first time, yearly, or when its address changes), in the image repository:
-../icpc-image/pki/pki.sh check            # what exists, what expires
-../icpc-image/pki/pki.sh issue judge DNS:judge.acpc.internal,IP:<acm1's address>
-#    commit and push pki/judge.crt and pki/judge.key.vault there, so the others have it
+../acpc-pki/pki.sh check            # what exists, what expires
+../acpc-pki/pki.sh issue judge DNS:judge.acpc.internal,IP:<acm1's address>
+#    commit and push judge.crt and judge.key.vault in acpc-pki, so the others have them
 
 # 2. Deploy it (the VMs need AUT's portal for the first pull of the nginx image):
 .venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-id acpc-pki@/tmp/acpc-pki-pass --limit vm.acm1
 #    (add your own vault's options, e.g. -e @~/.config/acm/secrets.yml --vault-id default@prompt, if needed)
 
 # 3. Check from any machine with the image repository:
-curl --cacert ../icpc-image/pki/ca.crt https://<acm1's address>/api/v4/info
+curl --cacert ../acpc-pki/ca.crt https://<acm1's address>/api/v4/info
 
 rm -f /tmp/acpc-pki-pass
 ```
@@ -267,7 +267,7 @@ Deploy HTTPS on acm1 **before** giving the contest PCs an image whose `contest_u
 until acm1 answers on 443, those PCs cannot reach the judge. Renewing the certificate needs no change to
 the image (it trusts the CA and checks the name). A new CA does, as does a new address for acm1 (the image's
 `contest_upstream` and firewall). Staff can import `ca.crt` into their browser. Its name constraints
-limit it to ACPC's names and addresses (`pki/README.md`).
+limit it to ACPC's names and addresses (acpc-pki's README).
 
 ## Credentials
 

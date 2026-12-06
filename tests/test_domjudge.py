@@ -147,5 +147,5 @@ if __name__ == "__main__":
 
     def test_tls_files_from_the_image_repository(self):
         values = self.values()
-        self.assertEqual(values["acpc_pki_dir"], "/checkout/acpc-infra/playbooks/../../icpc-image/pki")
+        self.assertEqual(values["acpc_pki_dir"], "/checkout/acpc-infra/playbooks/../../acpc-pki")
         self.assertTrue(values["domjudge_tls_key_file"].endswith("/judge.key.vault"))
