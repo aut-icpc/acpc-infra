@@ -15,7 +15,9 @@ Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` act
 (`playbooks/domjudge-smoke.yml`) accepted one submission per language; the contestant image tested
 against these servers end to end (team login checked by S3, backup uploaded, C++ and Kotlin submitted
 with the image's `submit`: AC). For that test the demo contest has a team and user `team01` (the image's
-test team, same password), made through the API by hand: remove them before real use.
+test team, same password), made through the API by hand: remove them before real use. On 2026-12-06 the
+demo contest was restarted through the API (`start_time` with `force`; it runs until 15:08 +03:30 that day)
+and the image's `submit` was judged AC in all five languages.
 
 ### Remaining work (2026-12-05)
 
@@ -38,7 +40,12 @@ The stand-ins on vm.acm5 (docs/control.md):
    most 400 MiB per team at the peak (checkpoints of at most 100 MiB before compression, in chains of a full
    one and small increments, 2 chains kept), so about 28 GiB for 70 teams in the worst case; real teams need a
    few MB. Teams of other days add up unless the bucket is cleared in between.
-7. Printing: the design (from the image or through DOMjudge), the real printers, limits per team.
+7. Printing: the API is designed (2026-12-06, the contestant image's `docs/print-api.md`) and its client,
+   `printfile`, is in the image. Left: the server on vm.acm5 (port 8631, next to S3), as a role here: it
+   checks each request's SigV4 signature (the team's password, as S3 does), prints the team's seat
+   (`location` in `teams.yml`, also for DOMjudge's import), page limits, the real printers, and staff's
+   open/close and cancel.
+   DOMjudge's own printing stays as a fallback.
 
 Robustness:
 
