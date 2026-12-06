@@ -233,6 +233,10 @@ and backup key, would cross the lab network in clear text: from `submit` and fro
 - **Judgehosts** stay on HTTP (`domjudge_base_url`): their traffic stays on the server network and carries
   only the judgehost account, not team passwords. Moving them to HTTPS needs the CA inside the judgehost
   image (not done).
+- **Tested** (2026-12-06, rootless podman, the rendered configuration with nginx 1.30 and the contestant
+  image's nginx, a throwaway CA): the right certificate passes, with `Host`, scheme, port and the client's
+  address handed on; an impostor certificate or a wrong name gives the PC a 502; plain HTTP on 443 gets
+  400. Not yet deployed on acm1.
 - **Costs:** a second container on acm1 and one more image to pull (nginx, about 20 MB); a certificate to
   renew yearly. Port 80 stays open, so DOMjudge is still reachable over HTTP from the network: the contest
   PCs' firewall allows only 443, and staff should use `https://`.
