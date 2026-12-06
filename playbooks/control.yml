@@ -1,4 +1,4 @@
-# The control VM (group control): stand-in S3 and print servers (NOT FINAL; docs/control.md).
+# The control VM (group control): stand-in S3 and print servers (NOT FINAL), ACPC's API server (docs/control.md).
 #   .venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass
 - name: Deployment stage
   ansible.builtin.import_playbook: stage-warning.yml
@@ -22,3 +22,5 @@
       tags: [s3]
     - role: print_dummy
       tags: [print]
+    - role: acpc_api
+      tags: [api]

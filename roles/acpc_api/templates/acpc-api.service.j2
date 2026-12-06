@@ -1,0 +1,27 @@
+# Managed by Ansible (role acpc_api).
+[Unit]
+Description=ACPC API server for the contest PCs (boot and login records)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/sbin/acpc-api --config ${CREDENTIALS_DIRECTORY}/config --state ${STATE_DIRECTORY} --listen {{ acpc_api_listen_address }}:{{ acpc_api_port }}
+LoadCredential=config:/etc/acpc-api/config.json
+DynamicUser=yes
+StateDirectory=acpc-api
+StateDirectoryMode=0700
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

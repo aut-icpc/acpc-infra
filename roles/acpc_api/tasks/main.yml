@@ -1,0 +1,95 @@
+- name: Read the team list
+  ansible.builtin.include_vars:
+    file: "{{ acpc_api_teams_file }}"
+    name: acpc_api_team_list
+  no_log: true
+
+- name: Read the PCs' key from the contestant image's secrets
+  ansible.builtin.include_vars:
+    file: "{{ acpc_api_image_secrets_file }}"
+    name: acpc_api_image_secrets
+  no_log: true
+
+- name: Check the team list and the key
+  ansible.builtin.assert:
+    that:
+      - acpc_api_team_list.teams | map(attribute='name') | select('match', '^[a-z0-9_-]+$') | list | length == acpc_api_team_list.teams | length
+      - "'acpc-pc' not in acpc_api_team_list.teams | map(attribute='name')"
+      - acpc_api_image_secrets.pc_report_key | default('') | length >= 32
+    fail_msg: >-
+      Every team needs a name of lowercase letters, digits, - and _ (not acpc-pc), and
+      {{ acpc_api_image_secrets_file }} needs pc_report_key (at least 32 characters).
+    quiet: true
+  no_log: true
+
+- name: Create the settings directory
+  ansible.builtin.file:
+    path: /etc/acpc-api
+    state: directory
+    owner: root
+    group: root
+    mode: '0700'
+
+- name: Write the settings (teams, their passwords and seats, the PCs' key)
+  ansible.builtin.copy:
+    dest: /etc/acpc-api/config.json
+    owner: root
+    group: root
+    mode: '0600'
+    content: |
+      {% set teams = {} %}
+      {% for t in acpc_api_team_list.teams %}
+      {%   set _ = teams.update({t.name: {'password': t.password, 'location': t.location | default('')}}) %}
+      {% endfor %}
+      {{ {'pc_key': acpc_api_image_secrets.pc_report_key, 'teams': teams} | to_nice_json }}
+  no_log: true
+  diff: false
+  notify: Restart acpc-api
+
+- name: Install the server and the staff's acpc-pcs
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0755'
+  loop:
+    - {src: acpc-api, dest: /usr/local/sbin/acpc-api}
+    - {src: acpc-pcs, dest: /usr/local/bin/acpc-pcs}
+  notify: Restart acpc-api
+
+- name: Install the unit
+  ansible.builtin.template:
+    src: acpc-api.service.j2
+    dest: /etc/systemd/system/acpc-api.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart acpc-api
+
+- name: Start it
+  ansible.builtin.systemd_service:
+    name: acpc-api
+    state: started
+    enabled: true
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Allow it through UFW when UFW is active
+  ansible.builtin.command: "ufw allow from {{ acpc_api_allow_from }} to any port {{ acpc_api_port }} proto tcp"
+  register: acpc_api_ufw
+  changed_when: "'Rule added' in acpc_api_ufw.stdout"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Flush the handlers (a changed setting restarts it now)
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that it answers
+  ansible.builtin.uri:
+    url: "http://{{ acpc_api_listen_address }}:{{ acpc_api_port }}/v1/health"
+  register: acpc_api_health
+  retries: 10
+  delay: 2
+  until: acpc_api_health.status == 200
+  when: not ansible_check_mode

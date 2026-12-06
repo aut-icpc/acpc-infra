@@ -1,0 +1,118 @@
+#!/usr/bin/python3
+"""acpc-pcs: the contest PCs as acpc-api heard of them (boot and login records; the contestant image's
+docs/acpc-api.md, "Boot and login records"). Run with sudo: the records are root's.
+
+  acpc-pcs                      one line per PC (MAC): address, last boot, image version, the team at it
+  acpc-pcs --since 2h           only PCs that booted in the last 2 hours (also 30m, 1d)
+  acpc-pcs --ips [--since 2h]   only the addresses, one per line (for ssh or an Ansible inventory)
+  acpc-pcs --log [N]            the last N records (default 30)
+  acpc-pcs --json               the table as JSON
+
+The address is the one the request came from (the PC also reports its own; a difference is marked "!").
+Warnings below the table: a team logged in on two PCs, two PCs with one address.
+A PC's line ends with its latest boot; nothing tells whether it is still on.
+"""
+import argparse, json, re, sys, time
+
+RECORDS = "/var/lib/acpc-api/records.jsonl"
+
+
+def ago(t):
+    s = int(time.time() - t)
+    return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h{s % 3600 // 60:02d}" if s >= 3600 else f"{s // 60}m"
+
+
+def duration(s):
+    m = re.fullmatch(r"(\d+)([mhd])", s)
+    if not m:
+        raise argparse.ArgumentTypeError("like 30m, 2h or 1d")
+    return int(m[1]) * {"m": 60, "h": 3600, "d": 86400}[m[2]]
+
+
+def load(path):
+    out = []
+    with open(path) as f:
+        for line in f:
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def pcs(records):
+    """MAC -> state after all records (records are in time order)."""
+    by = {}
+    for r in records:
+        p = by.setdefault(r["machine"], {"machine": r["machine"], "boot_t": None, "team": None, "team_t": None,
+                                         "location": "", "boot_id": None})
+        p["peer"] = r["peer"]
+        p["reported"] = [a.split("/")[0] for a in r.get("addresses", [])]
+        if r["kind"] == "boot":
+            if r.get("boot_id") != p["boot_id"]:
+                p.update(team=None, team_t=None, location="")
+            p.update(boot_t=r["t"], boot_time=r["time"], version=r.get("version", ""), boot_id=r.get("boot_id"),
+                     hostname=r.get("hostname", ""))
+        elif r["event"] == "login":
+            p.update(team=r["team"], team_t=r["t"], location=r.get("location", ""))
+            if r.get("boot_id"):
+                p["boot_id"] = r["boot_id"]
+            p.setdefault("version", r.get("version", ""))
+        elif r["event"] == "logout" and p["team"] == r["team"]:
+            p.update(team=None, team_t=r["t"], location="")
+    return list(by.values())
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--since", type=duration)
+    ap.add_argument("--ips", action="store_true")
+    ap.add_argument("--log", nargs="?", const=30, type=int)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--records", default=RECORDS, help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    try:
+        records = load(a.records)
+    except FileNotFoundError:
+        sys.exit(f"acpc-pcs: no records yet ({a.records})")
+    except PermissionError:
+        sys.exit("acpc-pcs: run it with sudo")
+    if a.log is not None:
+        for r in records[-a.log:]:
+            what = "boot" if r["kind"] == "boot" else f"{r['event']:6} {r['team']}"
+            print(f"{r['time']}  {r['machine']}  {r['peer']:15}  {what}  {r.get('version', '')}")
+        return
+    rows = pcs(records)
+    if a.since:
+        rows = [p for p in rows if (p["boot_t"] or p["team_t"] or 0) >= time.time() - a.since]
+    rows.sort(key=lambda p: tuple(int(x) for x in p["peer"].split(".")) if p["peer"].count(".") == 3 else (999,))
+    if a.ips:
+        print("\n".join(dict.fromkeys(p["peer"] for p in rows)))
+        return
+    if a.json:
+        print(json.dumps(rows, indent=1))
+        return
+    print(f"{'MAC':12}  {'address':16}  {'booted':>6}  {'team (since)':24}  {'seat':16}  version")
+    for p in rows:
+        mark = "" if not p["reported"] or p["peer"] in p["reported"] else "!"
+        team = f"{p['team']} ({ago(p['team_t'])})" if p["team"] else "-"
+        print(f"{p['machine']:12}  {p['peer'] + mark:16}  {ago(p['boot_t']) if p['boot_t'] else '?':>6}  "
+              f"{team:24}  {p['location'] or '-':16}  {p.get('version', '')}")
+    print(f"{len(rows)} PCs, {sum(1 for p in rows if p['team'])} with a team logged in")
+    seen = {}
+    for p in rows:
+        if p["team"]:
+            seen.setdefault(p["team"], []).append(p["machine"])
+    for t, macs in sorted(seen.items()):
+        if len(macs) > 1:
+            print(f"warning: team {t} is logged in on {len(macs)} PCs: {' '.join(macs)}")
+    addr = {}
+    for p in rows:
+        addr.setdefault(p["peer"], []).append(p["machine"])
+    for ip, macs in sorted(addr.items()):
+        if len(macs) > 1:
+            print(f"warning: {ip} was last used by {len(macs)} PCs: {' '.join(macs)} (DHCP gave it out again?)")
+
+
+if __name__ == "__main__":
+    main()

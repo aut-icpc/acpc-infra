@@ -1,0 +1,6 @@
+- name: Restart acpc-api
+  ansible.builtin.systemd_service:
+    name: acpc-api
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode

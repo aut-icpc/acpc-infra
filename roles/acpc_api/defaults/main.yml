@@ -1,0 +1,11 @@
+# ACPC's API server for the contest PCs (docs/control.md, "API server"; the contestant image's
+# docs/acpc-api.md): boot and login records now, printing later. Port 8631 is the image's api_endpoint.
+acpc_api_listen_address: "{{ ansible_host }}"
+acpc_api_port: 8631
+# Who may reach it (ufw, when active): the contest network (contest_network in inventory/hosts.yml).
+acpc_api_allow_from: "{{ contest_network }}"
+# The teams: the contestant image's ansible/teams.yml (names, passwords, location), as for the S3 server.
+acpc_api_teams_file: "{{ s3_dummy_teams_file | default(lookup('env', 'ACPC_TEAMS_FILE') or (playbook_dir ~ '/../../icpc-image/ansible/teams.yml')) }}"
+# The PCs' key (pc_report_key), which the image puts on every stick: the image's gitignored
+# ansible/secrets.yml. Only that one key is read from it.
+acpc_api_image_secrets_file: "{{ lookup('env', 'ACPC_IMAGE_SECRETS') or (playbook_dir ~ '/../../icpc-image/ansible/secrets.yml') }}"

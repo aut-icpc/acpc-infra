@@ -41,8 +41,9 @@ The stand-ins on vm.acm5 (docs/control.md):
    most 400 MiB per team at the peak (checkpoints of at most 100 MiB before compression, in chains of a full
    one and small increments, 2 chains kept), so about 28 GiB for 70 teams in the worst case; real teams need a
    few MB. Teams of other days add up unless the bucket is cleared in between.
-7. Printing: the API is designed (2026-12-06, the contestant image's `docs/print-api.md`) and its client,
-   `printfile`, is in the image. Left: the server on vm.acm5 (port 8631, next to S3), as a role here: it
+7. Printing: the API is designed (2026-12-06, the contestant image's `docs/acpc-api.md`) and its client,
+   `printfile`, is in the image. Left: the print part of `acpc-api` (role `acpc_api`, port 8631 on vm.acm5,
+   which answers `503 unavailable` for printing until then): it
    checks each request's SigV4 signature (the team's password, as S3 does), prints the team's seat
    (`location` in `teams.yml`, also for DOMjudge's import), page limits, the real printers, and staff's
    open/close and cancel.
@@ -64,10 +65,10 @@ Small:
 
 12. Confirm PyPy3 and Kotlin against ICPC's 2026 image (their package list does not include them).
 13. Optional: an org admin makes the GHCR packages public (Docker Hub covers it meanwhile).
-14. **TODO (2026-12-06): a login record service**: contest PCs report each team login (team name, MAC
-    address, time, image version) and it is logged, so staff see who sits where. Not designed yet; likely
-    on vm.acm5 next to the print server, with the same signed requests (contestant image README, "Remaining
-    work", item 7).
+14. **Boot and login records: built 2026-12-06** (role `acpc_api`, docs/control.md, "API server"): every
+    contest PC reports each boot and each team login and logout to `acpc-api` on vm.acm5, port 8631;
+    staff run `sudo acpc-pcs` there (`--ips` for SSH). Tested on the controller
+    (`tests/test_acpc_api.py`).
 15. When all is done: `deployment_stage: contest`.
 
 Notes for running it: AUT's portal keeps only two or three devices of one account online (the oldest is

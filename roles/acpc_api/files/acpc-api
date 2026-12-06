@@ -1,0 +1,240 @@
+#!/usr/bin/python3
+"""acpc-api: ACPC's API server for the contest PCs (the contestant image's docs/acpc-api.md).
+
+Serves today:
+  GET  /v1/health    no authentication; its Date header is the clock the PCs sign with when theirs is off
+  POST /v1/boots     a PC booted (signed with the PCs' key, access key "acpc-pc")
+  POST /v1/logins    a team logged in or out (signed with the team's name and password)
+  POST /v1/jobs, GET /v1/jobs   printing: not written yet, answers 503 "unavailable"
+
+Every request but health is signed with AWS Signature Version 4 (region "acpc", service "api"), dated within
+5 minutes of this server's clock. A repeated Idempotency-Key of the same signer gets 200 and makes no second
+record. Records go to STATE/records.jsonl, one JSON object per line (the staff's acpc-pcs reads it).
+
+  acpc-api --config FILE --state DIR --listen HOST:PORT
+FILE is JSON: {"pc_key": "...", "teams": {"team01": {"password": "...", "location": "..."}, ...}}
+"""
+import argparse, calendar, hashlib, hmac, http.server, json, os, re, sys, threading, time, urllib.parse
+
+PC_KEY_ID = "acpc-pc"
+REGION, SERVICE = "acpc", "api"
+MAX_SKEW = 300
+IDEM_KEEP = 3600
+MAX_RECORD = 4096
+MAX_JOB = 1 << 20
+MUST_SIGN = ("content-type", "idempotency-key", "x-acpc-machine", "x-amz-content-sha256")
+AUTH_RE = re.compile(r"AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/([^/]+)/aws4_request, *"
+                     r"SignedHeaders=([a-z0-9;-]+), *Signature=([0-9a-f]{64})")
+MAC_RE = re.compile(r"[0-9a-f]{12}")
+
+
+class Store:
+    """The records file and the idempotency keys of the last hour (read back from the file at start)."""
+
+    def __init__(self, path):
+        self.path, self.lock, self.seen, self.n = path, threading.Lock(), {}, 0
+        cutoff = time.time() - IDEM_KEEP
+        try:
+            with open(path) as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    self.n += 1
+                    if r.get("idem") and r.get("t", 0) > cutoff:
+                        self.seen[r["by"], r["idem"]] = r
+        except FileNotFoundError:
+            pass
+
+    def add(self, by, idem, rec):
+        """(record, new?)"""
+        with self.lock:
+            now = time.time()
+            for k in [k for k, r in self.seen.items() if r["t"] < now - IDEM_KEEP]:
+                del self.seen[k]
+            if (by, idem) in self.seen:
+                return self.seen[by, idem], False
+            self.n += 1
+            rec = dict(rec, id=self.n, t=round(now, 3), time=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                       by=by, idem=idem)
+            with open(self.path, "a") as f:
+                f.write(json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            self.seen[by, idem] = rec
+            return rec, True
+
+
+def make_handler(cfg, store):
+    teams = cfg["teams"]
+    pc_key = cfg["pc_key"]
+
+    class H(http.server.BaseHTTPRequestHandler):
+        server_version = "acpc-api/1"
+        sys_version = ""
+        protocol_version = "HTTP/1.1"
+        timeout = 30             # seconds a connection may stay silent
+
+        def send(self, code, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def err(self, code, e, msg):
+            self.send(code, {"error": e, "message": msg})
+
+        def body(self, limit):
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            if n < 0 or n > limit:
+                self.close_connection = True
+                self.err(413, "too_large", "The request is too large.")
+                return None
+            return self.rfile.read(n)
+
+        def signer(self, body):
+            """The signer's access key (a team's name or acpc-pc), or None after sending 401."""
+            why = "no signature"
+            m = AUTH_RE.fullmatch(self.headers.get("Authorization", ""))
+            if m:
+                key_id, day, region, service, signed, sig = m.groups()
+                names = signed.split(";")
+                amzdate = self.headers.get("X-Amz-Date", "")
+                payload = hashlib.sha256(body).hexdigest()
+                try:
+                    skew = abs(calendar.timegm(time.strptime(amzdate, "%Y%m%dT%H%M%SZ")) - time.time())
+                except ValueError:
+                    skew = float("inf")
+                secret = pc_key if key_id == PC_KEY_ID else teams.get(key_id, {}).get("password")
+                if (region, service) != (REGION, SERVICE):
+                    why = f"scope {region}/{service}"
+                elif not secret:
+                    why = f"unknown signer {key_id!r}"
+                elif skew > MAX_SKEW or not amzdate.startswith(day):
+                    why = f"date {amzdate!r} off by {skew:.0f} s"
+                elif not {"host", "x-amz-date"} <= set(names):
+                    why = "host or date not signed"
+                elif self.headers.get("X-Amz-Content-Sha256", payload) != payload:
+                    why = "body changed"   # (the body's hash is in the signed text whether or not this header is sent)
+                elif any(h in self.headers and h not in names for h in MUST_SIGN):
+                    why = "a header that matters is not signed"
+                else:
+                    u = urllib.parse.urlsplit(self.path)
+                    enc = lambda s: urllib.parse.quote(s, safe="-_.~")
+                    q = sorted(urllib.parse.parse_qsl(u.query, keep_blank_values=True))
+                    canonical = "\n".join([
+                        self.command, urllib.parse.quote(urllib.parse.unquote(u.path), safe="/-_.~"),
+                        "&".join(f"{enc(k)}={enc(v)}" for k, v in q),
+                        "".join(f"{k}:{' '.join((self.headers.get(k) or '').split())}\n" for k in names),
+                        signed, payload])
+                    scope = f"{day}/{REGION}/{SERVICE}/aws4_request"
+                    sts = f"AWS4-HMAC-SHA256\n{amzdate}\n{scope}\n{hashlib.sha256(canonical.encode()).hexdigest()}"
+                    k = ("AWS4" + secret).encode()
+                    for part in (day, REGION, SERVICE, "aws4_request"):
+                        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+                    if hmac.compare_digest(hmac.new(k, sts.encode(), hashlib.sha256).hexdigest(), sig):
+                        return key_id
+                    why = "signature does not match"
+            self.log_message("401 %s: %s", self.path, why)
+            self.err(401, "unauthorized", "Wrong team name or password, or this PC's clock is wrong.")
+            return None
+
+        def record_body(self, body):
+            try:
+                j = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return None
+            if not isinstance(j, dict):
+                return None
+            mac = j.get("machine")
+            addrs = j.get("addresses", [])
+            if not (isinstance(mac, str) and MAC_RE.fullmatch(mac)) or not isinstance(addrs, list):
+                return None
+            out = {"machine": mac, "addresses": [a for a in addrs if isinstance(a, str)][:8]}
+            for k in ("version", "boot_id", "hostname", "interface"):
+                if isinstance(j.get(k), str):
+                    out[k] = j[k][:200]
+            if isinstance(j.get("uptime"), int):
+                out["uptime"] = j["uptime"]
+            if "event" in j:
+                out["event"] = j["event"]
+            return out
+
+        def do_GET(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/v1/health":
+                return self.send(200, {"ok": True, "open": False})
+            if path == "/v1/jobs":
+                return self.err(503, "unavailable", "Printing is not available yet. Ask the staff.")
+            self.err(404, "not_found", "No such endpoint.")
+
+        def do_POST(self):
+            path = urllib.parse.urlsplit(self.path).path
+            if path == "/v1/jobs":
+                if self.body(MAX_JOB) is not None:
+                    self.err(503, "unavailable", "Printing is not available yet. Ask the staff.")
+                return
+            if path not in ("/v1/boots", "/v1/logins"):
+                return self.err(404, "not_found", "No such endpoint.")
+            body = self.body(MAX_RECORD)
+            if body is None:
+                return
+            by = self.signer(body)
+            if not by:
+                return
+            if (path == "/v1/boots") != (by == PC_KEY_ID):
+                return self.err(403, "forbidden", "This key cannot send this record.")
+            idem = self.headers.get("Idempotency-Key", "")
+            rec = self.record_body(body)
+            if not re.fullmatch(r"[A-Za-z0-9-]{8,64}", idem) or rec is None:
+                return self.err(400, "bad_request", "Bad request.")
+            if rec.get("machine") != self.headers.get("X-Acpc-Machine", rec.get("machine")):
+                return self.err(400, "bad_request", "Bad request.")
+            if path == "/v1/logins":
+                if rec.get("event") not in ("login", "logout"):
+                    return self.err(400, "bad_request", "Bad request.")
+                rec.update(kind="login", team=by, location=teams[by].get("location", ""))
+            else:
+                rec.pop("event", None)
+                rec["kind"] = "boot"
+            rec["peer"] = self.client_address[0]
+            r, new = store.add(by, idem, rec)
+            if new:
+                who = f"team {by} {rec['event']}" if by != PC_KEY_ID else "boot"
+                self.log_message("record %d: %s from %s (%s, %s)", r["id"], who, rec["peer"], rec["machine"],
+                                 rec.get("version", "?"))
+            self.send(201 if new else 200, {"ok": True, "id": r["id"]})
+
+        def log_message(self, fmt, *a):
+            print(f"{self.client_address[0]} {fmt % a}", flush=True)
+
+    return H
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--state", required=True)
+    ap.add_argument("--listen", required=True, help="HOST:PORT")
+    a = ap.parse_args()
+    cfg = json.load(open(a.config))
+    if len(cfg.get("pc_key", "")) < 32:
+        sys.exit("acpc-api: pc_key missing or shorter than 32 characters")
+    if PC_KEY_ID in cfg.get("teams", {}):
+        sys.exit(f"acpc-api: no team may be called {PC_KEY_ID}")
+    host, port = a.listen.rsplit(":", 1)
+    store = Store(os.path.join(a.state, "records.jsonl"))
+    srv = http.server.ThreadingHTTPServer((host, int(port)), make_handler(cfg, store))
+    srv.daemon_threads = True
+    print(f"acpc-api: {len(cfg['teams'])} teams, {store.n} records, listening on {a.listen}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

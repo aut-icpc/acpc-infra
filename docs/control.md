@@ -1,4 +1,4 @@
-# The control VM (vm.acm5): stand-in S3 and print servers
+# The control VM (vm.acm5): stand-in S3 and print servers, ACPC's API server
 
 **NOT FINAL.** These two exist so the contestant image can be tested against real servers and its
 work wrapped up (2026-12-05). Both need a proper choice, setup and tests before a contest.
@@ -63,5 +63,33 @@ Tested 2026-12-05: a job sent from another machine came out as
 
 Not final: no paper, no real printers, no per-team accounting or limits, no load test. The print
 design is settled (2026-12-06): an API of our own on this VM, port 8631, with the client `printfile` in the
-contestant image (its `docs/print-api.md`). This CUPS queue is where that server will send jobs in tests;
-the server itself is not written yet (README item 7).
+contestant image (its `docs/acpc-api.md`). This CUPS queue is where that server will send jobs in tests;
+the print part of `acpc-api` (below) is not written yet (README item 7).
+
+## API server: boot and login records (role `acpc_api`, 2026-12-06)
+
+`acpc-api` is the server of the contestant image's API (its `docs/acpc-api.md`): boot and login records now,
+printing later (it answers `503 unavailable` to print requests until then). It is a single Python program
+with only the standard library, in `/usr/local/sbin/acpc-api`, run by systemd as `acpc-api.service` with a
+throwaway user (`DynamicUser`) on `http://198.18.130.15:8631` (the image's `api_endpoint`). `ufw` lets the
+contest network in when `ufw` is active. `--tags api` runs only this role.
+
+* **Settings:** `/etc/acpc-api/config.json` (root only, given to the service as a systemd credential): each
+  team's password and `location` from the image's `teams.yml` (the same file as S3's), and the PCs' key
+  `pc_report_key` from the image's gitignored `ansible/secrets.yml` (only that key is read; another path
+  with `ACPC_IMAGE_SECRETS=PATH`). A changed team list or key restarts the service.
+* **Records:** `/var/lib/acpc-api/records.jsonl`, one JSON object per line: `kind` (`boot` or `login`),
+  `event` (`login` or `logout`), `team`, `location`, `machine` (MAC), `peer` (the address the request came
+  from), `addresses` (what the PC reported), `version`, `boot_id`, `time`. Kept until removed by hand.
+* **Staff:** `sudo acpc-pcs` lists the PCs: MAC, address, time since boot, the team logged in and its
+  seat, image version, with warnings for a team logged in on two PCs or two PCs with one address.
+  `sudo acpc-pcs --ips` gives only the addresses (SSH from here with the `ansible-root` key, see the top of
+  this file), `--since 2h` only recent boots, `--log 50` the last records, `--json` all of it.
+* **Checks:** each request's SigV4 signature (scope `acpc/api`): a team's name and password for logins,
+  `acpc-pc` and the PCs' key for boots, each only on its own path; dated within 5 minutes; a repeated
+  `Idempotency-Key` recorded once (keys kept an hour, also across restarts). Logs: `journalctl -u acpc-api`.
+* **Tests:** `tests/test_acpc_api.py` runs the server in-process and signs with its own signer, with curl's
+  `--aws-sigv4`, and with the image's `acpc-report` when the image's repository is next to this one.
+
+Not covered: no heartbeat (nothing says a PC is still on), no TLS (records can be read on the network, not
+changed), one VM.
