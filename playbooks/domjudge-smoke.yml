@@ -1,7 +1,8 @@
 # Smoke test (NOT a stress or load test): submits "Hello world!" in every contest language to the demo
 # contest's problem "hello" as the admin, on behalf of a demo team, and requires all to be accepted.
-# The C++ solution uses std::format, which compiles only with -std=gnu++20 (the World Finals flags);
-# Kotlin gives no main class (detection). Needs the demo contest that a fresh install creates.
+# The World Finals 2026 flags are checked too: the C solution uses constexpr (C23: -std=gnu23), the C++ one
+# std::println (C++23 and GCC 14's libstdc++: -std=gnu++23, g++-14), the Python one a match statement (Python
+# 3.10+: PyPy 3.11); Kotlin gives no main class (detection). Needs the demo contest that a fresh install creates.
 #   .venv/bin/ansible-playbook playbooks/domjudge-smoke.yml --ask-become-pass
 - name: Deployment stage
   ansible.builtin.import_playbook: stage-warning.yml
@@ -21,14 +22,13 @@
         filename: hello.c
         source: |
           #include <stdio.h>
-          int main(void) { puts("Hello world!"); return 0; }
+          int main(void) { constexpr char s[] = "Hello world!"; puts(s); return 0; }
       - language: cpp
         filename: hello.cpp
         source: |
-          #include <format>
-          #include <iostream>
+          #include <print>
           #include <string_view>
-          int main() { constexpr std::string_view s{"Hello world!"}; std::cout << std::format("{}\n", s); }
+          int main() { constexpr std::string_view s{"Hello world!"}; std::println("{}", s); }
       - language: java
         filename: Main.java
         source: |
@@ -40,7 +40,8 @@
       - language: python3
         filename: hello.py
         source: |
-          print("Hello world!")
+          match "Hello world!":
+              case s: print(s)
   pre_tasks:
     - name: Select the SSH connection port
       ansible.builtin.import_tasks: tasks/connection.yml

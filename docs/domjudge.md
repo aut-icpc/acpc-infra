@@ -26,7 +26,7 @@ are built from our fork, [aut-icpc/domjudge-2026](https://github.com/aut-icpc/do
   `inventory/group_vars/domjudge.yml`. Images are pinned by digest, so every judgehost runs the same
   compilers.
 
-Current: `9.0.2-acpc.2` (run 47528606617): 9.0.2 with the World Finals 2026 languages (below).
+Current: `9.0.2-acpc.3` (run 47659155800, 2026-12-06): 9.0.2 with the World Finals 2026 languages as in ICPC's 2026 image (below; `acpc.2`, run 47528606617: gcc 13 with gnu11/gnu++20 and PyPy 3.9, from the published package list). **Not deployed yet**: the existing database keeps its C and C++ compile scripts (DOMjudge creates default executables only when they are missing), so a deployment needs a fresh database or the two scripts replaced in the jury interface.
 Compressed sizes: domserver 174 MiB, judgehost 879 MiB (794 MiB before Kotlin), MariaDB 10.11 (pinned
 by digest) about 100 MiB: about 2.9 GiB to download for acm1-4 together. The build's check step
 printed: gcc/g++ 13.3.0-6ubuntu2~24.04, OpenJDK 21.0.8, PyPy 7.3.15, kotlinc-jvm 1.9.24, and the
@@ -127,33 +127,36 @@ languages and flags, built into our images (aut-icpc/domjudge-2026, branch `acpc
 
 | Language | Version (WF 2026 image) | Compile | Run |
 | --- | --- | --- | --- |
-| C | gcc 13.3.0 | `gcc -x c -g -O2 -std=gnu11 -static ... -lm` | |
-| C++ | g++ 13.3.0 | `g++ -x c++ -g -O2 -std=gnu++20 -static ...` | |
+| C | gcc 14.2.0 | `gcc-14 -x c -g -O2 -std=gnu23 -static ... -lm` | |
+| C++ | g++ 14.2.0 | `g++-14 -x c++ -g -O2 -std=gnu++23 -static ...` | |
 | Java | OpenJDK 21.0.8 | `javac -encoding UTF-8 -sourcepath . -d .` | `-XX:+UseSerialGC -Xss64m -Xms/-Xmx` = memory limit |
 | Kotlin | 1.9.24 | `kotlinc -d .` | the same JVM flags |
-| Python 3 | PyPy3 7.3.15 (Python 3.9.18) | `pypy3 -m py_compile` | `pypy3` |
+| Python 3 | PyPy 7.3.18 (Python 3.11) | `pypy3 -m py_compile` | `pypy3` |
 
-Where the versions come from:
+Where the versions come from (since 2026-12-06, tag `9.0.2-acpc.3`): **ICPC's 2026 image itself**, read by
+the contestant image's repository (its README, "The World Finals 2026 image"); until then ICPC's published
+package list, which showed neither gcc 14's use nor PyPy's.
 
-* ICPC's **2026** image (`wf2026-2026-07-13`, Ubuntu 24.04.3) lists its packages at
-  image.icpc.global/wf2026/filesystem.manifest.amd64.txt: gcc-13 13.3.0-6ubuntu2~24.04, OpenJDK
-  21.0.8+9~us1-0ubuntu1~24.04.1, glibc 2.39-0ubuntu8.5. Its environment page still shows 2025's
-  versions (gcc 13.2.0, OpenJDK 21.0.4); the package list is the authority.
-* By Launchpad's publishing history, Ubuntu's archive held exactly those versions (and the rest of
-  the list, except an older kernel ICPC kept) only from 2025-09-10 to 2025-09-22. The judgehost's
-  submission environment is made from `snapshot.ubuntu.com` at **2025-09-15** (the workflow's
-  `UBUNTU_SNAPSHOT`), and the build fails unless gcc-13, g++-13, libstdc++-13-dev, OpenJDK 21 and
-  libc6-dev match ICPC's list exactly.
-* PyPy3 and Kotlin are not Ubuntu packages in ICPC's image, so their versions are the environment
-  page's (7.3.15, the only PyPy3 noble has; Kotlin 1.9.24, the same download and sha256 as the
-  contestant image's). The page is partly stale; check both against ICPC's image when possible.
+* C and C++: the image's `/usr/local/bin/compilegcc` and `compileg++` (gcc 14 with `gnu23` / `gnu++23`; 2025:
+  gcc 13 with `gnu11` / `gnu++20`). Plain `gcc` and `g++` are still 13.3.0 there and in the chroot.
+* Java and Kotlin: as the image's `compilejava`, `runjava`, `compilekotlin` and `runkotlin` (UTF-8, SerialGC,
+  a 64 MB thread stack; the image gives the heap 1920 MB, DOMjudge the memory limit minus 128 MB, the same
+  at a 2 GB limit). The image's `runc` and `runcpp` set a 2 GB stack; DOMjudge's runguard runs every program
+  with an unlimited stack, inside the memory limit.
+* PyPy: **PyPy's own build** `pypy3.11-v7.3.18-linux64` (the image's `/opt`; sha256 from pypy.org), in the
+  chroot at the same path with `pypy3` on its PATH; Ubuntu's PyPy 3.9 is no longer installed. Kotlin 1.9.24
+  as before.
+* Ubuntu's packages: `snapshot.ubuntu.com` at **2025-09-15** (the workflow's `UBUNTU_SNAPSHOT`), which holds
+  1,710 of the image's 1,724 package versions, among them gcc-13/g++-13 13.3.0-6ubuntu2~24.04, gcc-14/g++-14
+  14.2.0-4ubuntu2~24.04, OpenJDK 21.0.8+9~us1-0ubuntu1~24.04.1 and libc6 2.39-0ubuntu8.5; the build fails unless
+  these match. It then compiles a C23, a C++23 and a Python 3.10+ program with the commands above inside the
+  chroot.
 * DOMjudge's Docker image alone would judge with whatever Ubuntu has on build day and without
   Kotlin: ICPC's World Finals judge on machines running ICPC's own image, and DOMjudge's World Finals
-  setup copies ICPC's kotlinc into the submission environment. The workflow does the same.
+  setup copies ICPC's kotlinc into the submission environment. The workflow does the same, with PyPy too.
 
-The contestant image is still built on the **2025** World Finals image (gcc 13.2.0, OpenJDK 21.0.4;
-icpc-image README "Next steps": moving it to 2026). Until it moves, teams compile locally with
-slightly older versions than the judge; both are GCC 13 and Java 21.
+The contestant image follows the same 2026 image since 2026-12-06 (built from the same snapshot), so teams
+and judge compile with the same versions and flags.
 
 Compile scripts in the database, to recognise edits (C and C++ are ACPC's, the rest DOMjudge
 9.0.2's, tag object `525f21b2`, commit `9798a810`):
@@ -297,8 +300,9 @@ sudo docker compose logs --tail 100
 ```
 
 `playbooks/domjudge-smoke.yml` submits "Hello world!" in every language to the demo contest (as the
-admin, for a demo team) and requires all accepted; the C++ one uses `std::format`, so it also checks
-`-std=gnu++20`, and Kotlin gives no main class. It is a smoke test, not a load test. Passed on
+admin, for a demo team) and requires all accepted; the C one uses `constexpr` (C23), the C++ one
+`std::println` (C++23, GCC 14), the Python one `match` (Python 3.10+), so it also checks the World Finals 2026
+flags and versions (since 2026-12-06; before: `std::format`, `-std=gnu++20`), and Kotlin gives no main class. It is a smoke test, not a load test. Passed on
 2026-12-05 after the judgehosts' reboot (isolcpus active): C, C++, Java, Kotlin, Python 3 all AC.
 
 After deploying, run the contest-day checklist (CEIT-SSC/acm-knowledge-sharing,

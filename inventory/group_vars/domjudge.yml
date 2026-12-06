@@ -1,14 +1,15 @@
 # DOMjudge release the images are built from; the deployment checks that the API reports it.
 domjudge_version: "9.0.2"
 # Our images, built by aut-icpc/domjudge-2026's workflow from a tag on its acpc-2026 branch, here
-# 9.0.2-acpc.2 (DOMjudge 9.0.2 with the World Finals 2026 languages, flags and versions; run
-# 47528606617, 2026-12-05). Taken from
+# 9.0.2-acpc.3 (DOMjudge 9.0.2 with the World Finals 2026 languages, flags and versions as in ICPC's 2026
+# image itself: gcc-14 gnu23/gnu++23, PyPy 3.11 7.3.18; run 47659155800, 2026-12-06; acpc.2: gcc 13,
+# gnu11/gnu++20, PyPy 3.9). Taken from
 # Docker Hub (public), which the VMs reach through ArvanCloud's mirror (role docker_compose); the
 # same images are on ghcr.io/aut-icpc/domjudge-2026 (private), with other digests. Change tag and
 # digests together; the run summary lists each registry's digests.
-domjudge_image_tag: "9.0.2-acpc.2"
-domjudge_domserver_image: "docker.io/ariahm/domjudge-domserver:{{ domjudge_image_tag }}@sha256:917766a632dd1615a8b4570570d2a16f3be2b253a82cbc376cad4c29156fd368"
-domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image_tag }}@sha256:bec5c9f1ac05517cb873c170c5a605041816a189dbab57e6e08e15a8dcd68c8a"
+domjudge_image_tag: "9.0.2-acpc.3"
+domjudge_domserver_image: "docker.io/ariahm/domjudge-domserver:{{ domjudge_image_tag }}@sha256:5dd683882d6f707b36c442062454652ea718957a8c55de7e3efffd93c419206d"
+domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image_tag }}@sha256:9724ad3815f0b49e79e1638fc8647ad4a96cf4aafbf442a63d8b0be4ca24e24b"
 # MariaDB 10.11 LTS; digest resolved from Docker Hub on 2026-11-03.
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
 
