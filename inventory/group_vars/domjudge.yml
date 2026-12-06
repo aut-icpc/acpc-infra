@@ -26,6 +26,8 @@ acpc_pki_dir: "{{ lookup('env', 'ACPC_PKI_DIR') or (playbook_dir ~ '/../../acpc-
 domjudge_tls_cert_file: "{{ acpc_pki_dir }}/judge.crt"
 domjudge_tls_key_file: "{{ acpc_pki_dir }}/judge.key.vault"
 domjudge_tls_ca_file: "{{ acpc_pki_dir }}/ca.crt"
+# DOMjudge's admin password (acpc-pki, vault ID acpc-pki), set by the role where it does not work yet.
+domjudge_admin_password_file: "{{ acpc_pki_dir }}/domjudge-admin.vault"
 domjudge_timezone: Asia/Tehran
 # DAEMON_ID also selects the CPU a daemon judges on: keep CPU 0 (and here 3) for the system.
 domjudge_daemon_ids: [1, 2]

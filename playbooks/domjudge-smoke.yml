@@ -14,8 +14,9 @@
   vars:
     smoke_contest: demo
     smoke_problem: hello
-    # The admin password: the initial one the DOMserver generated, unless given (it may have been changed).
-    domjudge_admin_password: ""
+    # The admin password: acpc-pki's (domjudge-admin.vault, needs --vault-id acpc-pki@...), unless given; without
+    # that file the initial one the DOMserver generated.
+    domjudge_admin_password: "{{ (lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim) if domjudge_admin_password_file is file else '' }}"
     smoke_api: "{{ domjudge_base_url }}api/v4"
     smoke_solutions:
       - language: c

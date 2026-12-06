@@ -161,6 +161,49 @@
           {{ domjudge_api.json.domjudge.version | default('?') }} in mode
           {{ domjudge_api.json.domjudge.environment | default('?') }}; expected {{ domjudge_version }} in prod.
 
+    # The admin password from aut-icpc/acpc-pki (domjudge-admin.vault, vault ID acpc-pki), set whenever it
+    # does not work yet: a fresh database starts with a generated one (docs/domjudge.md, "Credentials").
+    - name: Check the admin password from acpc-pki
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/user"
+        url_username: admin
+        url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+        force_basic_auth: true
+        status_code: [200, 401]
+      register: domjudge_admin_login
+      no_log: true
+      when: domjudge_component == 'server' and domjudge_admin_password_file is file
+
+    # The password is an argument of the console command (DOMjudge's has no other way): visible to root on
+    # acm1 while it runs, a second or two
+    - name: Set the admin password from acpc-pki
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ domjudge_project_name }}"
+          - exec
+          - -T
+          - domserver
+          - /opt/domjudge/domserver/webapp/bin/console
+          - domjudge:reset-user-password
+          - admin
+          - "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+        chdir: "{{ domjudge_directory }}"
+      no_log: true
+      when: domjudge_component == 'server' and domjudge_admin_login.status | default(200) == 401
+
+    - name: Check it again
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/user"
+        url_username: admin
+        url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+        force_basic_auth: true
+        status_code: 200
+      no_log: true
+      when: domjudge_component == 'server' and domjudge_admin_login.status | default(200) == 401
+
     - name: Collect deployed compiler and compile-script versions
       ansible.builtin.command:
         argv: ['{{ domjudge_directory }}/versions.sh', '{{ domjudge_project_name }}', '{{ domjudge_component }}']

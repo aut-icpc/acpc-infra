@@ -1,12 +1,12 @@
 """acpc-api (role acpc_api): signatures, records, idempotency, and acpc-pcs on what it wrote. Also signs
-with curl's own SigV4 and with the contestant image's acpc-report, when that repository is next to this one."""
+with curl's own SigV4 and with the contestant image's acpc-record, when that repository is next to this one."""
 import hashlib, hmac, importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading
 import time, unittest, urllib.error, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = ROOT / "roles/acpc_api/files"
-IMAGE_REPORT = ROOT.parent / "icpc-image/ansible/roles/acpc/files/acpc-report"
+IMAGE_REPORT = ROOT.parent / "icpc-image/ansible/roles/acpc/files/acpc-record"
 PC_KEY = "k" * 40
 TEAMS = {"team01": {"password": 'p"w\\1 x', "location": "Room 2 / Seat 14"}, "team02": {"password": "two"}}
 
@@ -145,7 +145,7 @@ class ApiTests(unittest.TestCase):
     def test_image_client(self):
         if not IMAGE_REPORT.exists():
             self.skipTest("contestant image repository not checked out next to this one")
-        report = load(IMAGE_REPORT, "acpc_report")
+        report = load(IMAGE_REPORT, "acpc_record")
         s = report.Server(self.base, 5, api.PC_KEY_ID, PC_KEY)
         s.sync()
         self.assertEqual(s.offset, 0)

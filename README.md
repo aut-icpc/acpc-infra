@@ -24,8 +24,9 @@ HTTPS was deployed on acm1 (item 11).
 
 Before any real use:
 
-1. Remove the test team and user `team01` from DOMjudge; change the admin password (docs/domjudge.md,
-   "Credentials").
+1. The World Finals 2026 judge (images `9.0.2-acpc.3`) on a fresh database, with the admin password from
+   acpc-pki: in the repository, **not deployed** (docs/domjudge.md, "Next deployment"). Then remove the test
+   team `team01` after the contestant image's lab test.
 2. Contest data: import the real teams and affiliations (the same names and passwords as the contestant
    image's `teams.yml`, so its `submit` can log in), the problems, the contest and its time limits.
 3. acm4's slower CPU: set time limits for the slowest judgehost, or judge on acm2 and acm3 only
@@ -65,7 +66,7 @@ Small:
 
 12. Confirm PyPy3 and Kotlin against ICPC's 2026 image (their package list does not include them).
 13. Optional: an org admin makes the GHCR packages public (Docker Hub covers it meanwhile).
-14. **Boot and login records: built 2026-12-06** (role `acpc_api`, docs/control.md, "API server"): every
+14. **Boot and login records: built and deployed on vm.acm5 2026-12-06** (role `acpc_api`, docs/control.md, "API server"): every
     contest PC reports each boot and each team login and logout to `acpc-api` on vm.acm5, port 8631;
     staff run `sudo acpc-pcs` there (`--ips` for SSH). Tested on the controller
     (`tests/test_acpc_api.py`).

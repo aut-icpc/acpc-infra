@@ -189,6 +189,25 @@ sudo ./versions.sh acm-domjudge judgehost   # on acm2-4
 sudo ./versions.sh acm-domjudge server      # on acm1
 ```
 
+## Next deployment: the World Finals 2026 judge (decided 2026-12-06)
+
+Not done yet (user, 2026-12-06: the images download about 3 GB through the AUT portal): images
+`9.0.2-acpc.3` (pinned in `inventory/group_vars/domjudge.yml`), on a **fresh database** (user, 2026-12-06:
+the current one holds only test data, and DOMjudge keeps a database's compile scripts, so only a new one
+gets gcc-14 / gnu23 / gnu++23), with the admin password from acpc-pki. In order:
+
+1. Log the VMs in to the AUT portal, two at a time (`./run --workflow aut-internet-login.yml`).
+2. Back up the current database: `playbooks/domjudge-backup.yml` (to `backups/`, git-ignored).
+3. On acm1, remove the database:
+   `cd /opt/domjudge-compose && sudo docker compose down && sudo docker volume rm acm-domjudge_mariadb_data`.
+4. Deploy: `playbooks/domjudge.yml` with `--vault-id acpc-pki@...` next to your own vault. The DOMserver
+   creates the database with the new defaults; the role sets the admin password from acpc-pki
+   (`domjudge-admin.vault`) and checks it.
+5. `playbooks/domjudge-smoke.yml` (also needs `--vault-id acpc-pki@...`): all five languages AC, now with
+   the C23, C++23 and Python 3.10+ checks. `versions.txt` on acm2-4 shows gcc-14 and PyPy 7.3.18.
+6. For the contestant image's stick test: a test team `team01` again (API, as on 2026-12-05), removed
+   after the lab test (README "Remaining work", item 1).
+
 ## Preview and deployment
 
 From the repository root:
@@ -287,7 +306,9 @@ cd /opt/domjudge-compose
 sudo docker compose exec -T domserver cat /opt/domjudge/domserver/etc/initial_admin_password.secret
 ```
 
-Change it after the first login. If the judgehost API password is changed in the interface, update
+Since 2026-12-06 the role sets it from aut-icpc/acpc-pki's `domjudge-admin.vault` (vault ID `acpc-pki`)
+wherever it does not work yet, so a fresh database gets it too; read it with
+`ansible-vault view --vault-id acpc-pki@prompt domjudge-admin.vault` in acpc-pki. If the judgehost API password is changed in the interface, update
 `restapi.secret` on the server or pass `domjudge_judgehost_password` from a Vault file; a changed
 worker secret recreates the containers. Rotating a database password means changing the MariaDB
 account and the secret file together. The DOMserver's startup log contains the initial credentials:

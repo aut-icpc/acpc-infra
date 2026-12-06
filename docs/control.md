@@ -89,7 +89,7 @@ contest network in when `ufw` is active. `--tags api` runs only this role.
   `acpc-pc` and the PCs' key for boots, each only on its own path; dated within 5 minutes; a repeated
   `Idempotency-Key` recorded once (keys kept an hour, also across restarts). Logs: `journalctl -u acpc-api`.
 * **Tests:** `tests/test_acpc_api.py` runs the server in-process and signs with its own signer, with curl's
-  `--aws-sigv4`, and with the image's `acpc-report` when the image's repository is next to this one.
+  `--aws-sigv4`, and with the image's `acpc-record` when the image's repository is next to this one.
 
 Not covered: no heartbeat (nothing says a PC is still on), no TLS (records can be read on the network, not
 changed), one VM.
