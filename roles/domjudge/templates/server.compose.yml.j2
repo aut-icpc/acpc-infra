@@ -53,6 +53,21 @@ services:
       start_period: 60s
       retries: 24
     logging: *logging
+{% if domjudge_tls_enabled %}
+  tls:
+    image: {{ domjudge_tls_image | to_json }}
+    restart: unless-stopped
+    depends_on:
+      domserver:
+        condition: service_healthy
+    network_mode: host
+    volumes:
+      - ./tls/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./tls/server.crt:/etc/nginx/tls/server.crt:ro
+      - ./tls/server.key:/etc/nginx/tls/server.key:ro
+    # no health check: Ansible checks the API over HTTPS with the CA (role domjudge, main.yml)
+    logging: *logging
+{% endif %}
 secrets:
   mysql_root_password:
     file: ./secrets/mysql_root_password

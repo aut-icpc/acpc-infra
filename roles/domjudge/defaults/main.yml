@@ -9,6 +9,18 @@ domjudge_judgehost_username: judgehost
 domjudge_judgehost_password: ""
 domjudge_fpm_max_children: 40
 
+# HTTPS (docs/domjudge.md, "HTTPS"): an nginx container in front of the DOMserver, on the host's network,
+# terminating TLS on domjudge_https_port and passing requests to the DOMserver's HTTP port. Plain HTTP
+# stays for the judgehosts. The certificate and its key (an Ansible Vault file is decrypted on the way)
+# come from the controller; the CA is copied too, for the check below and for staff to import.
+domjudge_tls_enabled: false
+domjudge_https_port: 443
+domjudge_tls_cert_file: ""
+domjudge_tls_key_file: ""
+domjudge_tls_ca_file: ""
+# nginx 1.30 (stable), digest resolved from Docker Hub on 2026-12-06.
+domjudge_tls_image: "nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
+
 # Registry login before pulling, for private images (GHCR packages start private). Give a username
 # and a token that can read packages from an Ansible Vault file, never in Git. Empty: no login.
 domjudge_registry: ghcr.io

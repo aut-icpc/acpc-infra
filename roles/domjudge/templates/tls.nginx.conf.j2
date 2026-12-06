@@ -1,0 +1,72 @@
+# TLS in front of the DOMserver (docs/domjudge.md, "HTTPS"). Written by Ansible (role domjudge).
+# Runs on the host's network: it reaches the DOMserver through its published HTTP port, so the DOMserver
+# sees the connection come from the Docker gateway, which its start script already trusts as a proxy
+# (TRUSTED_PROXIES): it takes the client's address and scheme from the headers below.
+worker_processes auto;
+error_log /dev/stderr warn;
+pid /tmp/nginx.pid;
+
+events {
+    worker_connections 4096;
+}
+
+http {
+    access_log /dev/stdout;
+    server_tokens off;
+
+    # The contest PCs' nginx says which scheme the team's browser used (http://contest or https://contest),
+    # so DOMjudge's own links keep that scheme there; anyone else came over HTTPS.
+    map $http_x_forwarded_proto $acpc_proto {
+        default $http_x_forwarded_proto;
+        ""      https;
+    }
+    map $http_x_forwarded_port $acpc_port {
+        default $http_x_forwarded_port;
+        ""      {{ domjudge_https_port }};
+    }
+
+    upstream domserver {
+        server {{ domjudge_listen_address }}:{{ domjudge_http_port }};
+        keepalive 64;
+    }
+
+    server {
+        listen {{ domjudge_listen_address }}:{{ domjudge_https_port }} ssl default_server;
+        http2 on;
+        server_name _;
+
+        ssl_certificate /etc/nginx/tls/server.crt;
+        ssl_certificate_key /etc/nginx/tls/server.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_cache shared:TLS:10m;
+        ssl_session_timeout 1h;
+
+        # Uploads (problem packages, submissions) are limited by DOMjudge's own nginx, not here.
+        client_max_body_size 0;
+
+        location / {
+            proxy_pass http://domserver;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $acpc_proto;
+            proxy_set_header X-Forwarded-Port $acpc_port;
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+        }
+
+        # The contest API's event feed streams for as long as the client stays: no buffering.
+        location ~ /event-feed$ {
+            proxy_pass http://domserver;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $acpc_proto;
+            proxy_set_header X-Forwarded-Port $acpc_port;
+            proxy_buffering off;
+            proxy_read_timeout 24h;
+        }
+    }
+}

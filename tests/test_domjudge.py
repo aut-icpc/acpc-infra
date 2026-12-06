@@ -17,7 +17,8 @@ class DomjudgeComposeTests(unittest.TestCase):
         values = {}
         for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
             values.update(yaml.safe_load((ROOT / path).read_text()))
-        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}})
+        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}},
+                      lookup=lambda *args, **kwargs: "", playbook_dir="/checkout/acpc-infra/playbooks")
         for _ in range(3):
             values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
         return values
@@ -28,7 +29,8 @@ class DomjudgeComposeTests(unittest.TestCase):
         values = {}
         for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
             values.update(yaml.safe_load((ROOT / path).read_text()))
-        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}})
+        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}},
+                      lookup=lambda *args, **kwargs: "", playbook_dir="/checkout/acpc-infra/playbooks")
         for _ in range(3):
             values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
         path = ROOT / "roles/domjudge/templates" / f"{component}.compose.yml.j2"
@@ -49,10 +51,12 @@ class DomjudgeComposeTests(unittest.TestCase):
 
     def test_server_persistence_and_secret_isolation(self):
         services = self.validate(self.render("server"))["services"]
-        self.assertEqual(set(services), {"mariadb", "domserver"})
+        self.assertEqual(set(services), {"mariadb", "domserver", "tls"})
         self.assertNotIn("ports", services["mariadb"])
         self.assertEqual(services["domserver"]["ports"][0]["host_ip"], "198.18.130.11")
-        for service in services.values():
+        for name, service in services.items():
+            if name == "tls":
+                continue
             self.assertIn("@sha256:", service["image"])
             self.assertEqual(service["restart"], "unless-stopped")
             self.assertIn("healthcheck", service)
@@ -110,3 +114,38 @@ class DomjudgeComposeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    # HTTPS (docs/domjudge.md, "HTTPS")
+    def test_tls_proxy_service(self):
+        tls = self.validate(self.render("server"))["services"]["tls"]
+        self.assertIn("@sha256:", tls["image"])
+        self.assertEqual(tls["restart"], "unless-stopped")
+        self.assertEqual(tls["network_mode"], "host")
+        self.assertNotIn("ports", tls)
+        self.assertEqual(tls["depends_on"]["domserver"]["condition"], "service_healthy")
+        mounts = {v["target"]: v for v in tls["volumes"]}
+        self.assertEqual(set(mounts), {"/etc/nginx/nginx.conf", "/etc/nginx/tls/server.crt", "/etc/nginx/tls/server.key"})
+        self.assertTrue(all(v.get("read_only") for v in mounts.values()))
+
+    def test_tls_disabled_leaves_no_proxy(self):
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        env.filters["to_json"] = json.dumps
+        values = self.values()
+        values["domjudge_tls_enabled"] = False
+        text = env.from_string((ROOT / "roles/domjudge/templates/server.compose.yml.j2").read_text()).render(values)
+        self.assertNotIn("tls", yaml.safe_load(text)["services"])
+
+    def test_tls_nginx_config(self):
+        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+        text = env.from_string((ROOT / "roles/domjudge/templates/tls.nginx.conf.j2").read_text()).render(self.values())
+        self.assertIn("listen 198.18.130.11:443 ssl default_server;", text)
+        self.assertIn("server 198.18.130.11:80;", text)
+        self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", text)
+        self.assertEqual(text.count("proxy_set_header X-Forwarded-Proto $acpc_proto;"), 2)
+        self.assertEqual(text.count("{"), text.count("}"))
+
+    def test_tls_files_from_the_image_repository(self):
+        values = self.values()
+        self.assertEqual(values["acpc_pki_dir"], "/checkout/acpc-infra/playbooks/../../icpc-image/pki")
+        self.assertTrue(values["domjudge_tls_key_file"].endswith("/judge.key.vault"))

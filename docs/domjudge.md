@@ -109,11 +109,11 @@ requires. The database and the DOMserver's `etc` directory are the named volumes
 
 ## Network
 
-HTTP on the private VM network. The contestant image reaches DOMjudge through its own `contest`
-proxy (`contest_upstream` in the image repository), so teams never type this address. For HTTPS,
-put a reverse proxy in front and set `domjudge_base_url` to its URL with a trailing slash, without
-`api`. `domjudge_listen_address` binds the published port to one address; ports published by Docker
-bypass UFW rules.
+HTTPS on port 443 for the contest PCs and staff (below, "HTTPS"); plain HTTP on port 80 stays for the
+judgehosts (`domjudge_base_url`) and the checks. The contestant image reaches DOMjudge through its own
+`contest` proxy (`contest_upstream` in the image repository), so teams never type this address.
+`domjudge_listen_address` binds the published ports to one address; ports published by Docker bypass
+UFW rules.
 
 The VMs reach the internet only through AUT's login portal: log in first
 (`./run --workflow aut-internet-login.yml`, see [running jobs](running-jobs.md)), or install the
@@ -206,6 +206,62 @@ the registry are reachable. The unit tests render the Compose files and validate
 
 The playbook deploys acm1 first, then the judgehosts one at a time. `--limit vm.acm2` still reads
 the judgehost credential from acm1 (read-only); acm1 must be deployed already.
+
+## HTTPS
+
+Since 2026-12-06 (`domjudge_tls_enabled`). Without it, a team's DOMjudge password, which is also its S3
+and backup key, would cross the lab network in clear text: from `submit` and from the login page.
+
+- **How:** an nginx container (`tls` in `compose.yml`, `domjudge_tls_image`, pinned) on the host's
+  network terminates TLS on `domjudge_listen_address:443` and passes requests to the DOMserver's port 80.
+  The DOMserver sees them come from the Docker gateway, which its start script already trusts as a proxy,
+  so it takes the client's address and scheme from `X-Forwarded-*`. The contest PCs' nginx sends the
+  scheme the team's browser used (`http://contest` or `https://contest`), so DOMjudge's links keep it;
+  anyone else is taken as HTTPS. The event feed is not buffered.
+- **The contest PCs** keep using `http://contest` on the PC itself. Only the PC's nginx talks to acm1,
+  over TLS, and it accepts only a certificate from ACPC's CA with the name `judge.acpc.internal`.
+  Otherwise it sends nothing and the team sees an error (502).
+- **The certificate** comes from ACPC's own CA, kept in the contestant image's private repository
+  (aut-icpc/ACM-Contest-Image, `pki/`, its README): `ca.crt`, `judge.crt`, and their keys encrypted
+  with **this repository's vault password**. Not here: this repository is public, and the certificate
+  names acm1's address. The playbook reads that directory from a checkout of the image repository next to
+  this one (`../icpc-image/pki`), or from `ACPC_PKI_DIR`. It copies the certificate, its key (decrypted
+  on the way, root-only on acm1) and the CA to `/opt/domjudge-compose/tls/`.
+- **Checks on every run:** the certificate must match acm1's address and be valid for 14 more days;
+  after start, `api/v4/info` must answer over HTTPS with the certificate checked against the CA.
+- **Judgehosts** stay on HTTP (`domjudge_base_url`): their traffic stays on the server network and carries
+  only the judgehost account, not team passwords. Moving them to HTTPS needs the CA inside the judgehost
+  image (not done).
+- **Costs:** a second container on acm1 and one more image to pull (nginx, about 20 MB); a certificate to
+  renew yearly. Port 80 stays open, so DOMjudge is still reachable over HTTP from the network: the contest
+  PCs' firewall allows only 443, and staff should use `https://`.
+
+Procedures (the vault password in a file only for the session, as in "Credentials"):
+
+```sh
+# 0. Once: the image repository next to this one (or export ACPC_PKI_DIR=/path/to/icpc-image/pki)
+git clone https://github.com/aut-icpc/ACM-Contest-Image.git ../icpc-image
+umask 077; read -rs p; printf '%s\n' "$p" > /tmp/acm-vault-pass; unset p
+
+# 1. A certificate for acm1 (first time, yearly, or when its address changes), in the image repository:
+../icpc-image/pki/pki.sh check            # what exists, what expires
+../icpc-image/pki/pki.sh issue judge DNS:judge.acpc.internal,IP:<acm1's address>
+#    commit and push pki/judge.crt and pki/judge.key.vault there, so the others have it
+
+# 2. Deploy it (the VMs need AUT's portal for the first pull of the nginx image):
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-password-file /tmp/acm-vault-pass --limit vm.acm1
+
+# 3. Check from any machine with the image repository:
+curl --cacert ../icpc-image/pki/ca.crt https://<acm1's address>/api/v4/info
+
+rm -f /tmp/acm-vault-pass
+```
+
+Deploy HTTPS on acm1 **before** giving the contest PCs an image whose `contest_upstream` is `https://`:
+until acm1 answers on 443, those PCs cannot reach the judge. Renewing the certificate needs no change to
+the image (it trusts the CA and checks the name). A new CA does, as does a new address for acm1 (the image's
+`contest_upstream` and firewall). Staff can import `ca.crt` into their browser. Its name constraints
+limit it to ACPC's names and addresses (`pki/README.md`).
 
 ## Credentials
 

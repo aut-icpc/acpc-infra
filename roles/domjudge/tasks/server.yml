@@ -5,3 +5,66 @@
   loop: [mysql_root_password, mysql_password]
   no_log: true
   when: not ansible_check_mode
+
+# HTTPS (docs/domjudge.md, "HTTPS"): the certificate, its key (decrypted from the vault file on the way;
+# root-only on the server) and the CA, for the TLS proxy in compose.yml.
+- name: Check the HTTPS files on the controller
+  ansible.builtin.assert:
+    that:
+      - domjudge_tls_cert_file is file
+      - domjudge_tls_key_file is file
+      - domjudge_tls_ca_file is file
+    fail_msg: >-
+      HTTPS needs {{ domjudge_tls_cert_file }}, {{ domjudge_tls_key_file }} and {{ domjudge_tls_ca_file }}
+      (the contestant image repository's pki/, ACPC_PKI_DIR; docs/domjudge.md, "HTTPS"),
+      or -e domjudge_tls_enabled=false.
+  delegate_to: localhost
+  become: false
+  when: domjudge_tls_enabled
+
+- name: Create the TLS directory
+  ansible.builtin.file:
+    path: "{{ domjudge_directory }}/tls"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: domjudge_tls_enabled
+
+- name: Install the certificate, its key and the CA
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ domjudge_directory }}/tls/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: "{{ domjudge_tls_cert_file }}", dest: server.crt, mode: "0644"}
+    - {src: "{{ domjudge_tls_key_file }}", dest: server.key, mode: "0600"}
+    - {src: "{{ domjudge_tls_ca_file }}", dest: ca.crt, mode: "0644"}
+  loop_control:
+    label: "{{ item.dest }}"
+  no_log: true
+  register: domjudge_tls_files
+  when: domjudge_tls_enabled
+
+- name: Write the TLS proxy's configuration
+  ansible.builtin.template:
+    src: tls.nginx.conf.j2
+    dest: "{{ domjudge_directory }}/tls/nginx.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: domjudge_tls_conf
+  when: domjudge_tls_enabled
+
+- name: Check that the certificate is valid for the server's address
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ domjudge_directory }}/tls/server.crt", -noout, -checkip, "{{ domjudge_listen_address }}", -checkend, "1209600"]
+  register: domjudge_tls_cert_check
+  changed_when: false
+  failed_when: >-
+    domjudge_tls_cert_check.rc != 0 or
+    'does match certificate' not in domjudge_tls_cert_check.stdout
+  check_mode: false
+  when: domjudge_tls_enabled and not ansible_check_mode
