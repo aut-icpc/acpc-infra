@@ -3,6 +3,12 @@
 **NOT FINAL.** These two exist so the contestant image can be tested against real servers and its
 work wrapped up (2026-12-05). Both need a proper choice, setup and tests before a contest.
 
+**SSH into the contest PCs** goes through this VM (decided 2026-12-06): the contestant image's firewall
+lets SSH in only from here, and root on the PCs takes only the `ansible-root` key from aut-icpc/acpc-pki.
+Log in here with your agent forwarded (`ssh -A`) and the key loaded (`acpc-pki/pki.sh ssh-add
+ansible-root -t 8h` on your own machine); the key itself never goes onto this VM. Anyone with root here
+can reach every PC's sshd while the contest runs, so keep this VM's own access tight.
+
 `playbooks/control.yml` (also run by `site.yml`) sets up group `control` (vm.acm5, the VM with the
 50 GB disk):
 

@@ -9,7 +9,7 @@ playbook prints this). Set up so the contestant image can be tested against real
 | --- | --- | --- |
 | vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | runs, **not load- or stress-tested**, no contest checks done |
 | vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
-| vm.acm5 | S3 (SeaweedFS) and printing (CUPS to PDF) | **stand-ins** (docs/control.md) |
+| vm.acm5 | S3 (SeaweedFS) and printing (CUPS to PDF); the staff's way into the contest PCs (SSH) | **stand-ins** (docs/control.md) |
 
 Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` active; the smoke test
 (`playbooks/domjudge-smoke.yml`) accepted one submission per language; the contestant image tested
