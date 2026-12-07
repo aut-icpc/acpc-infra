@@ -34,6 +34,9 @@ Before any real use:
 4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
    (postponed on 2026-12-05; only the smoke test has run).
 5. DOMjudge's config checker and the contest-day checklist (docs/domjudge.md).
+5b. No second login in the browser (contestant image TODO, decided 2026-12-07): the image's nginx will send
+    DOMjudge's `X-DOMjudge-Login` and `X-DOMjudge-Pass` for the team logged in on the PC; DOMjudge must then
+    allow the `xheaders` authentication method (configuration `auth_methods`). Not built on either side.
 
 The stand-ins on vm.acm5 (docs/control.md):
 
