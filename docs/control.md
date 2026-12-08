@@ -1,7 +1,10 @@
-# The control VM (vm.acm5): stand-in S3 and print servers, ACPC's API server
+# The control VM (vm.acm5): backups, printing, ACPC's API server
 
-**NOT FINAL.** These two exist so the contestant image can be tested against real servers and its
-work wrapped up (2026-12-05). Both need a proper choice, setup and tests before a contest.
+Since 2026-12-08 (the contestant image's `TODO.md` items 2-5): restic's rest-server for the teams' backups,
+a CUPS queue that holds every print job for staff, and ACPC's API server for the PCs' records, all over
+HTTPS or IPP with vm.acm5's certificate from ACPC's CA (aut-icpc/acpc-pki `control.crt`:
+`backup.acpc.internal`, `api.acpc.internal` and the VM's address). **Written, not deployed yet.** The
+stand-in S3 server (SeaweedFS) and the PDF-only print queue it replaces are stopped by the first run.
 
 **SSH into the contest PCs** goes through this VM (decided 2026-12-06): the contestant image's firewall
 lets SSH in only from here, and root on the PCs takes only the `ansible-root` key from aut-icpc/acpc-pki.
@@ -10,86 +13,97 @@ ansible-root -t 8h` on your own machine); the key itself never goes onto this VM
 can reach every PC's sshd while the contest runs, so keep this VM's own access tight.
 
 `playbooks/control.yml` (also run by `site.yml`) sets up group `control` (vm.acm5, the VM with the
-50 GB disk):
+50 GB disk). It needs acpc-pki's vault password for the certificate's key (`--vault-id acpc-pki@FILE`):
 
 ```sh
-.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass --check --diff
-.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass
-.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass --tags s3     # or print
+.venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass --vault-id acpc-pki@prompt
+.venv/bin/ansible-playbook playbooks/control.yml ... --tags backup     # or print, api
 ```
 
-## S3: SeaweedFS (role `s3_dummy`)
+Before the first run: `./pki.sh issue control DNS:backup.acpc.internal,DNS:api.acpc.internal,IP:<acm5>` in
+acpc-pki (its README).
 
-For the contestant image's team logins and backups (icpc-image README "Next build": one S3 user per
-team, its name and password; backups under `<bucket>/<team>/`).
+## A contest day: `playbooks/contest-day.yml`
 
-* `chrislusf/seaweedfs:4.56` pinned by digest, one container (`weed server` with S3), Compose project
-  `/opt/acpc-s3`, data in the volume `acpc-s3_data`. S3 at `http://198.18.130.15:8333`, bucket
-  `acpc-backup` (the image's `s3_bucket`).
-* Identities from the contestant image's `ansible/teams.yml` (gitignored there): give its path with
-  `-e s3_dummy_teams_file=PATH` or `ACPC_TEAMS_FILE=PATH`; by default `../icpc-image/ansible/teams.yml`
-  next to this repository. Each team: access key = name, secret = password, may read and write
-  `acpc-backup/<team>/*` only. Plus an admin key generated once on the VM
-  (`/opt/acpc-s3/secrets`, root only). A changed team list recreates the container.
-* MinIO, which the image's own test script (`live/minio.sh`) uses, is no longer on Docker Hub (its
-  open-source server is archived), so it cannot come through ArvanCloud's mirror.
+Every new team list purges every team's backups, everywhere (decided 2026-12-08): a restore never meets
+a backup made with another password. The list is the contestant image's `live/team-list.py make` output
+(`build/teams/<version>/` there: the signed `teams.json` for the PCs, `server-tokens.tsv`, DOMjudge's
+`domjudge-teams.json` and `domjudge-accounts.json`). The playbook, in order:
 
-Tested 2026-12-05 with the image's three test teams: login with name and password (200), wrong
-password (403), write, read and delete in the team's own folder, writing into or reading another team's
-folder refused (403), and the `Date` header the image sets its clock from.
+1. **servers:** `acpc-backup-admin load` on this VM: rest-server's passwords file (bcrypt hashes of each
+   team's token), and with a new version every team's filesystem made anew; acpc-api gets the seats and
+   what `acpc-pcs` should expect (`-e expected_image=...`).
+2. **domjudge:** DOMjudge's team and account import (same names and passwords). Teams of an older list
+   stay in DOMjudge: disable them there or start a new contest.
+3. **pcs:** the signed list to every PC acpc-api heard of in the last day (`-e pcs_since=2h`), as root
+   through this VM. Each PC purges its own backups when the version is new; a PC with a team logged in
+   refuses (`-e force=1` overrides). Then `acpc-pcs`: every PC should show the new list within 5 minutes
+   (heartbeats). A PC that was off keeps its old list until the next push: `--tags pcs` again.
 
-Not final, known gaps:
+```sh
+../acpc-pki/pki.sh ssh-add ansible-root -t 8h
+.venv/bin/ansible-playbook playbooks/contest-day.yml -e team_list=../icpc-image/build/teams/VERSION \
+    -e expected_image=VERSION --ask-become-pass --vault-id acpc-pki@prompt
+```
 
-* SeaweedFS checks List against the bucket only: a team can list **other teams' object names**
-  (not read them; the backups are also encrypted with each team's password).
-* One server, one disk, no backup of the backups, no monitoring, no load test with every team
-  uploading every 2 minutes, no TLS.
-* The choice of server is open (SeaweedFS, Garage, versitygw, RustFS, ...; icpc-image README
-  "Deferred").
+## Backups: restic's rest-server (role `backup_server`)
 
-In the image: `s3_endpoint: http://198.18.130.15:8333` (icpc-image `ansible/group_vars/all.yml`).
+`/usr/local/bin/rest-server` 0.15.0 (from its GitHub release, checked against the published sha256,
+downloaded on the controller into `.cache/` and copied over), run as user `rest-server` by
+`rest-server.service` on `https://<acm5>:8443` (the image's `backup_url`), with `--private-repos` (a team
+reaches only `/<team>/`) and `--htpasswd-file /etc/acpc-backup/htpasswd`. No `--append-only`: the PCs
+prune their teams' repositories.
 
-## Printing: CUPS to PDF (role `print_dummy`)
+* **One XFS filesystem per team:** `images/<team>.xfs` (sparse, `backup_team_mb` = 512 MiB) loop-mounted
+  at `data/<team>` under `/srv/acpc-backup` by `acpc-backup-mounts.service`. rest-server's own `--max-size`
+  counts all teams together; here a full filesystem stops only its own team, and rest-server answers
+  `507 Insufficient Storage`. 70 teams fit the 50 GB disk even when all are full. XFS, not ext4: ext4's
+  root-owned `lost+found` would sit inside every repository.
+* **No password here:** the PCs log in with `HMAC-SHA256(password, "acpc-server-auth")`, and the server
+  keeps only its bcrypt hash. The repositories are encrypted with the password itself, so whoever runs
+  this VM cannot read them.
+* `sudo acpc-backup-admin status` shows each team's use; `purge` makes every filesystem anew.
+* To test first: `tests/restic-full-test.sh` in the image's repository (restic against a full server, in
+  podman). Then a load test (every team backing up every 2 minutes).
 
-* Ubuntu's `cups` and `printer-driver-cups-pdf` on the VM itself (no `cups-browsed`; browsing and
-  printer announcements off, so it is quiet on the network). Queue `acpc-dummy` at
-  `ipp://198.18.130.15:631/printers/acpc-dummy`, open to 198.18.0.0/16; jobs become PDF files in
-  `/var/spool/cups-pdf/` (remote jobs under `ANONYMOUS/`). No web interface; admin from localhost
-  only.
-* Try it from any machine with CUPS's client: `lp -h 198.18.130.15:631 -d acpc-dummy file.pdf`.
+## Printing: a held CUPS queue (role `printing`)
 
-Tested 2026-12-05: a job sent from another machine came out as
-`/var/spool/cups-pdf/ANONYMOUS/printtest-job_1.pdf`.
+Teams print from DOMjudge's team page or with the image's `printfile` (DOMjudge's API,
+`POST /api/v4/printing/team`). DOMjudge's `print_command` (set by role `domjudge` through the API) is
+`acpc-print` (`roles/printing/files/acpc-print`, bind-mounted read-only into the domserver container at
+`/opt/acpc-print`): it lays the file out with `enscript` (team, seat, file name, page numbers on every
+page) and sends it over IPP to this VM's queue `acpc` **as the team** and **held**. The team sees
+DOMjudge's message: queued, how many pages.
 
-Not final: no paper, no real printers, no per-team accounting or limits, no load test. The print
-design is settled (2026-12-06): an API of our own on this VM, port 8631, with the client `printfile` in the
-contestant image (its `docs/acpc-api.md`). This CUPS queue is where that server will send jobs in tests;
-the print part of `acpc-api` (below) is not written yet (README item 7).
+* **Staff:** `ssh -L 6631:localhost:631 vm.acm5`, then `http://localhost:6631/jobs/`: every job waits with
+  the team, seat and file in its name; release it to print, or cancel it (CUPS asks for a staff account's
+  password: users in `print_staff_users`, group `lpadmin`). CUPS shows a job's name and pages, not its
+  content.
+* **Page limits per team:** CUPS quotas on the queue, `print_page_limit` pages per `print_quota_period`
+  (100 a day), counted per team because the job's user is the team.
+* **The printer:** `print_device_uri`; until the real one is known the queue writes PDF files to
+  `/var/spool/cups-pdf` here.
+* Only DOMjudge's server may send jobs (cupsd's `Allow from`, UFW).
 
-## API server: boot and login records (role `acpc_api`, 2026-12-06)
+## API server: boot, login and heartbeat records (role `acpc_api`)
 
-`acpc-api` is the server of the contestant image's API (its `docs/acpc-api.md`): boot and login records now,
-printing later (it answers `503 unavailable` to print requests until then). It is a single Python program
-with only the standard library, in `/usr/local/sbin/acpc-api`, run by systemd as `acpc-api.service` with a
-throwaway user (`DynamicUser`) on `http://198.18.130.15:8631` (the image's `api_endpoint`). `ufw` lets the
-contest network in when `ufw` is active. `--tags api` runs only this role.
+`acpc-api` is the server of the contestant image's API (its `docs/acpc-api.md`), a single Python program
+(the standard library and python3-bcrypt) in `/usr/local/sbin/acpc-api`, run by systemd as
+`acpc-api.service` with a throwaway user (`DynamicUser`) on `https://<acm5>:8631` (the image's
+`api_endpoint`). `ufw` lets the contest network in when `ufw` is active.
 
-* **Settings:** `/etc/acpc-api/config.json` (root only, given to the service as a systemd credential): each
-  team's password and `location` from the image's `teams.yml` (the same file as S3's), and the PCs' key
-  `pc_report_key` from the image's gitignored `ansible/secrets.yml` (only that key is read; another path
-  with `ACPC_IMAGE_SECRETS=PATH`). A changed team list or key restarts the service.
-* **Records:** `/var/lib/acpc-api/records.jsonl`, one JSON object per line: `kind` (`boot` or `login`),
-  `event` (`login` or `logout`), `team`, `location`, `machine` (MAC), `peer` (the address the request came
-  from), `addresses` (what the PC reported), `version`, `boot_id`, `time`. Kept until removed by hand.
-* **Staff:** `sudo acpc-pcs` lists the PCs: MAC, address, time since boot, the team logged in and its
-  seat, image version, with warnings for a team logged in on two PCs or two PCs with one address.
-  `sudo acpc-pcs --ips` gives only the addresses (SSH from here with the `ansible-root` key, see the top of
-  this file), `--since 2h` only recent boots, `--log 50` the last records, `--json` all of it.
-* **Checks:** each request's SigV4 signature (scope `acpc/api`): a team's name and password for logins,
-  `acpc-pc` and the PCs' key for boots, each only on its own path; dated within 5 minutes; a repeated
-  `Idempotency-Key` recorded once (keys kept an hour, also across restarts). Logs: `journalctl -u acpc-api`.
-* **Tests:** `tests/test_acpc_api.py` runs the server in-process and signs with its own signer, with curl's
-  `--aws-sigv4`, and with the image's `acpc-record` when the image's repository is next to this one.
-
-Not covered: no heartbeat (nothing says a PC is still on), no TLS (records can be read on the network, not
-changed), one VM.
+* **Authentication:** HTTP Basic over TLS. `acpc-pc` and the PCs' key for boots and heartbeats (the server
+  keeps its bcrypt hash in `/etc/acpc-api/config.json`, from the image's `pc_report_key`); a team's name and
+  token for its logins, checked against rest-server's passwords file. Each only on its own paths. A
+  repeated `Idempotency-Key` is recorded once.
+* **Records:** `/var/lib/acpc-api/records.jsonl`, one JSON object per line: `kind` (`boot`, `heartbeat`,
+  `login`), `event`, `team`, `location`, `machine` (MAC), `peer` (the address the request came from),
+  `addresses`, `version` (image), `teams_version`, `clock` (chrony synchronised, offset), `cache`/`clone`
+  (the disk copy), `pcdata`, `boot_id`, `time`. Kept until removed by hand.
+* **Staff:** `sudo acpc-pcs` lists the PCs: address, when last heard (heartbeats every 5 minutes), time
+  since boot, the team at it and its seat, the clock, the disk copy, image and team list versions; with
+  warnings for a PC on another image or list than expected, silent for 12 minutes, with its clock
+  unsynchronised or its copy incomplete, a team on two PCs, two PCs with one address. `--ips` gives only
+  the addresses, `--since 2h` only recent ones, `--log 50` the last boot and login records.
+* **Tests:** `tests/test_acpc_api.py` runs the server in-process (plain HTTP) and the image's
+  `acpc-record` against it, when the image's repository is next to this one (`ACPC_IMAGE_DIR`).

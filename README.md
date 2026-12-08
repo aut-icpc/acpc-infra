@@ -9,7 +9,7 @@ playbook prints this). Set up so the contestant image can be tested against real
 | --- | --- | --- |
 | vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | runs, **not load- or stress-tested**, no contest checks done |
 | vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
-| vm.acm5 | S3 (SeaweedFS) and printing (CUPS to PDF); the staff's way into the contest PCs (SSH) | **stand-ins** (docs/control.md) |
+| vm.acm5 | backups (rest-server), printing (held CUPS queue), ACPC's API; the staff's way into the contest PCs (SSH) | **written 2026-12-08, not deployed**: stand-ins still running (docs/control.md) |
 
 Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` active; the smoke test
 (`playbooks/domjudge-smoke.yml`) accepted one submission per language; the contestant image tested
@@ -37,26 +37,22 @@ Before any real use:
 4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
    (postponed on 2026-12-05; only the smoke test has run).
 5. DOMjudge's config checker and the contest-day checklist (docs/domjudge.md).
-5b. No second login in the browser (contestant image TODO, decided 2026-12-07): the image's nginx will send
-    DOMjudge's `X-DOMjudge-Login` and `X-DOMjudge-Pass` for the team logged in on the PC; DOMjudge must then
-    allow the `xheaders` authentication method (configuration `auth_methods`). Not built on either side.
+5b. No second login in the browser (decided 2026-12-07): the image's nginx sends DOMjudge's
+    `X-DOMjudge-Login` and `X-DOMjudge-Pass` for the team logged in on the PC, and role `domjudge` sets
+    `auth_methods: [xheaders]` through the API (written 2026-12-08, with the next deployment). DOMjudge's
+    login page then offers a one-click "log in" with them (it is not fully automatic).
 
 The stand-ins on vm.acm5 (docs/control.md):
 
-6. Backups: **restic's `rest-server` replaces S3** (decided 2026-12-08; contestant image `TODO.md` item 2).
-   `--private-repos` (each team only its own repository), htpasswd of bcrypt hashes of a token derived from
-   the team's password (the server never sees the password, which encrypts the backups), TLS with a
-   certificate from ACPC's CA, no `--append-only` (the PCs prune their own repositories). rest-server's
-   `--max-size` counts all teams together, so each team's directory is its own XFS filesystem (an image
-   file, e.g. 1 GiB, loop-mounted; XFS has no `lost+found` inside the repository). **Purge on every new team
-   list:** each team's filesystem made anew. To test first: restic against a full team filesystem. Then a
-   load test (every team backing up every 2 minutes) and a copy of the backups.
-7. Printing: **through DOMjudge** (decided 2026-12-08; contestant image `TODO.md` item 3), replacing the
-   planned print part of `acpc-api`. Teams print from the team page or with `printfile`, which calls
-   DOMjudge's `POST /api/v4/printing/team`. DOMjudge's `print_command` lays the file out with a header
-   (team, seat from the team's `location`, file) and queues it **held** on a CUPS queue on vm.acm5
-   (`lp -H hold -U [teamname]`); staff check and release or cancel each job on CUPS's web page; page limits
-   per team with CUPS quotas. The domserver container needs `enscript` and a CUPS client.
+6. Backups: **written 2026-12-08** (role `backup_server`, docs/control.md "Backups"): restic's rest-server
+   with one XFS filesystem per team, bcrypt hashes of the teams' tokens, TLS from ACPC's CA. To do: issue
+   acpc-pki's `control` certificate, run `tests/restic-full-test.sh` (the image's repository), deploy
+   (`control.yml`), a load test.
+7. Printing: **written 2026-12-08** (role `printing`, DOMjudge's `print_command` `acpc-print`, docs/control.md
+   "Printing"): held CUPS queue on vm.acm5, page limits per team. To do: deploy with the next DOMjudge
+   deployment (the domserver container gets a bind mount), try a job end to end, the real printer's URI.
+7b. **A contest day:** `playbooks/contest-day.yml` (docs/control.md): backup server, DOMjudge import, the
+   signed list to every PC, in that order.
 
 Robustness:
 
@@ -74,7 +70,8 @@ Small:
 
 12. Confirm PyPy3 and Kotlin against ICPC's 2026 image (their package list does not include them).
 13. Optional: an org admin makes the GHCR packages public (Docker Hub covers it meanwhile).
-14. **Boot and login records: built and deployed on vm.acm5 2026-12-06** (role `acpc_api`, docs/control.md, "API server"): every
+14. **Boot and login records: deployed on vm.acm5 2026-12-06; HTTPS, bcrypt hashes, heartbeats and version
+    warnings written 2026-12-08, not deployed** (role `acpc_api`, docs/control.md, "API server"): every
     contest PC reports each boot and each team login and logout to `acpc-api` on vm.acm5, port 8631;
     staff run `sudo acpc-pcs` there (`--ips` for SSH). Tested on the controller
     (`tests/test_acpc_api.py`).
