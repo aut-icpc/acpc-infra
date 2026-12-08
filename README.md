@@ -45,9 +45,11 @@ Before any real use:
 The stand-ins on vm.acm5 (docs/control.md):
 
 6. Backups: **written 2026-12-08** (role `backup_server`, docs/control.md "Backups"): restic's rest-server
-   with one XFS filesystem per team, bcrypt hashes of the teams' tokens, TLS from ACPC's CA. To do: issue
-   acpc-pki's `control` certificate, run `tests/restic-full-test.sh` (the image's repository), deploy
-   (`control.yml`), a load test.
+   with one XFS filesystem per team, bcrypt hashes of the teams' tokens, TLS from ACPC's CA (acpc-pki's
+   `control` certificate, made 2026-12-08). Tested: restic against a full server (the image's
+   `tests/restic-full-test.sh`), and the image's backups, restores, token logins and records against
+   rest-server and acpc-api in containers (the image's TODO.md). To do: deploy (`control.yml`; it removes the
+   stand-in S3 server, which nothing uses), a load test.
 7. Printing: **written 2026-12-08** (role `printing`, DOMjudge's `print_command` `acpc-print`, docs/control.md
    "Printing"): held CUPS queue on vm.acm5, page limits per team. To do: deploy with the next DOMjudge
    deployment (the domserver container gets a bind mount), try a job end to end, the real printer's URI.
