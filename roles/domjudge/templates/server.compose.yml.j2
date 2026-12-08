@@ -46,6 +46,9 @@ services:
       - {{ (domjudge_listen_address ~ ':' ~ domjudge_http_port ~ ':80') | to_json }}
     volumes:
       - domserver_etc:/opt/domjudge/domserver/etc
+{% if domjudge_print_enabled %}
+      - {{ (domjudge_print_dir ~ ':' ~ domjudge_print_dir ~ ':ro') | to_json }}
+{% endif %}
     healthcheck:
       test: [CMD, /scripts/bin/healthcheck]
       interval: 10s

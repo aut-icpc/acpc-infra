@@ -1,0 +1,14 @@
+# Managed by Ansible (role backup_server): mounts every team's XFS filesystem before rest-server starts.
+[Unit]
+Description=Mount the ACPC teams' backup filesystems
+Before=rest-server.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/acpc-backup-admin mount
+ExecStop=/usr/local/sbin/acpc-backup-admin umount
+
+[Install]
+WantedBy=multi-user.target

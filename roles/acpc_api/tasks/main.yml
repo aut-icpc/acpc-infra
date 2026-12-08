@@ -1,26 +1,21 @@
-- name: Read the team list
-  ansible.builtin.include_vars:
-    file: "{{ acpc_api_teams_file }}"
-    name: acpc_api_team_list
-  no_log: true
-
 - name: Read the PCs' key from the contestant image's secrets
   ansible.builtin.include_vars:
     file: "{{ acpc_api_image_secrets_file }}"
     name: acpc_api_image_secrets
   no_log: true
 
-- name: Check the team list and the key
+- name: Check the key
   ansible.builtin.assert:
-    that:
-      - acpc_api_team_list.teams | map(attribute='name') | select('match', '^[a-z0-9_-]+$') | list | length == acpc_api_team_list.teams | length
-      - "'acpc-pc' not in acpc_api_team_list.teams | map(attribute='name')"
-      - acpc_api_image_secrets.pc_report_key | default('') | length >= 32
-    fail_msg: >-
-      Every team needs a name of lowercase letters, digits, - and _ (not acpc-pc), and
-      {{ acpc_api_image_secrets_file }} needs pc_report_key (at least 32 characters).
+    that: acpc_api_image_secrets.pc_report_key | default('') | length >= 32
+    fail_msg: "{{ acpc_api_image_secrets_file }} needs pc_report_key (at least 32 characters)."
     quiet: true
   no_log: true
+
+- name: Install bcrypt for Python
+  ansible.builtin.apt:
+    name: python3-bcrypt
+    install_recommends: false
+    state: present
 
 - name: Create the settings directory
   ansible.builtin.file:
@@ -30,23 +25,7 @@
     group: root
     mode: '0700'
 
-- name: Write the settings (teams, their passwords and seats, the PCs' key)
-  ansible.builtin.copy:
-    dest: /etc/acpc-api/config.json
-    owner: root
-    group: root
-    mode: '0600'
-    content: |
-      {% set teams = {} %}
-      {% for t in acpc_api_team_list.teams %}
-      {%   set _ = teams.update({t.name: {'password': t.password, 'location': t.location | default('')}}) %}
-      {% endfor %}
-      {{ {'pc_key': acpc_api_image_secrets.pc_report_key, 'teams': teams} | to_nice_json }}
-  no_log: true
-  diff: false
-  notify: Restart acpc-api
-
-- name: Install the server and the staff's acpc-pcs
+- name: Install the server, its key tool and the staff's acpc-pcs
   ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ item.dest }}"
@@ -55,8 +34,27 @@
     mode: '0755'
   loop:
     - {src: acpc-api, dest: /usr/local/sbin/acpc-api}
+    - {src: acpc-api-setkey, dest: /usr/local/sbin/acpc-api-setkey}
     - {src: acpc-pcs, dest: /usr/local/bin/acpc-pcs}
   notify: Restart acpc-api
+
+# only its bcrypt hash is kept; the old config (teams' passwords, the key in clear) goes
+- name: Store the PCs' key's hash
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/acpc-api-setkey, /etc/acpc-api/config.json]
+    stdin: "{{ acpc_api_image_secrets.pc_report_key }}"
+  register: acpc_api_key
+  changed_when: acpc_api_key.stdout == 'changed'
+  no_log: true
+  notify: Restart acpc-api
+  when: not ansible_check_mode
+
+- name: Start with an empty team list (playbooks/contest-day.yml loads the real one)
+  ansible.builtin.copy:
+    content: '{"version": "none", "teams": []}'
+    dest: /etc/acpc-api/teams.json
+    mode: '0600'
+    force: false
 
 - name: Install the unit
   ansible.builtin.template:
@@ -85,11 +83,12 @@
 - name: Flush the handlers (a changed setting restarts it now)
   ansible.builtin.meta: flush_handlers
 
-- name: Check that it answers
-  ansible.builtin.uri:
-    url: "http://{{ acpc_api_listen_address }}:{{ acpc_api_port }}/v1/health"
+- name: Check that it answers over HTTPS
+  ansible.builtin.command:
+    argv: [curl, -sf, --cacert, /etc/acpc-backup/server.crt, -o, /dev/null, "https://{{ acpc_api_listen_address }}:{{ acpc_api_port }}/v1/health"]
   register: acpc_api_health
   retries: 10
   delay: 2
-  until: acpc_api_health.status == 200
+  until: acpc_api_health.rc == 0
+  changed_when: false
   when: not ansible_check_mode

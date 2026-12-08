@@ -1,0 +1,97 @@
+#!/bin/bash
+# The teams' backup filesystems on vm.acm5 (role backup_server; docs/control.md, "Backups"). Every team's
+# restic repository is its own XFS filesystem, an image file of BACKUP_TEAM_MB loop-mounted at
+# data/<team>: a full one refuses writes (rest-server answers 507) without touching the other teams.
+# XFS, not ext4: ext4 puts a root-owned lost+found at the top of every filesystem, inside the repository.
+#
+#   acpc-backup-admin load DIR     a team list (the image's live/team-list.py output, copied here by
+#                                  playbooks/contest-day.yml): DIR/teams.json (names, version) and
+#                                  DIR/server-tokens.tsv (name, token). A list with another version than the
+#                                  one loaded purges every team's backups first (each filesystem made anew);
+#                                  the same version again only rewrites the passwords file. rest-server keeps
+#                                  only bcrypt hashes of the tokens (never the teams' passwords).
+#   acpc-backup-admin purge        every team's filesystem made anew (all backups gone)
+#   acpc-backup-admin mount|umount every team's filesystem (acpc-backup-mounts.service)
+#   acpc-backup-admin status       the loaded version and each team's use
+set -euo pipefail
+. /etc/acpc-backup/admin.conf     # ROOT, TEAM_MB
+IMG=$ROOT/images
+DATA=$ROOT/data
+VERSION=$ROOT/teams-version
+HT=/etc/acpc-backup/htpasswd
+umask 077
+
+teams() { ls "$IMG" 2>/dev/null | sed -n 's/\.xfs$//p'; }
+
+mount_one() {
+	mkdir -p "$DATA/$1"
+	mountpoint -q "$DATA/$1" || mount -o loop,nodev,nosuid,noexec "$IMG/$1.xfs" "$DATA/$1"
+	chown rest-server:rest-server "$DATA/$1"
+	chmod 0700 "$DATA/$1"
+}
+
+umount_one() {
+	mountpoint -q "$DATA/$1" && umount "$DATA/$1"
+	rmdir "$DATA/$1" 2>/dev/null || true
+}
+
+# a new, empty filesystem for team $1
+fresh() {
+	umount_one "$1"
+	rm -f "$IMG/$1.xfs"
+	truncate -s "${TEAM_MB}M" "$IMG/$1.xfs"
+	mkfs.xfs -q "$IMG/$1.xfs"
+	mount_one "$1"
+}
+
+cmd_load() {
+	local dir=${1:?usage: acpc-backup-admin load DIR} v old t tok
+	v=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/teams.json")
+	[[ "$v" =~ ^[0-9a-z.-]{1,40}$ ]] || { echo "bad version in $dir/teams.json"; exit 1; }
+	old=$(cat "$VERSION" 2>/dev/null || echo none)
+	mkdir -p "$IMG" "$DATA"
+	# the passwords file first, then the filesystems: a team is either in both or in neither
+	: >"$HT.new"
+	while IFS=$'\t' read -r t tok; do
+		[[ "$t" =~ ^[a-z][a-z0-9_-]{2,31}$ ]] && [[ "$tok" =~ ^[0-9a-f]{64}$ ]] || { echo "bad line for ${t:-?}"; exit 1; }
+		printf '%s' "$tok" | htpasswd -i -B -C 10 "$HT.new" "$t" 2>/dev/null
+	done <"$dir/server-tokens.tsv"
+	chown root:rest-server "$HT.new"
+	chmod 0640 "$HT.new"
+	systemctl stop rest-server
+	if [ "$v" != "$old" ]; then
+		echo "new team list $v (was $old): every team's backups are purged"
+		for t in $(teams); do umount_one "$t"; rm -f "$IMG/$t.xfs"; done
+		cut -f1 "$dir/server-tokens.tsv" | while read -r t; do fresh "$t"; done
+		echo "$v" >"$VERSION"
+	else
+		echo "team list $v again: passwords rewritten, backups kept"
+		cut -f1 "$dir/server-tokens.tsv" | while read -r t; do
+			[ -f "$IMG/$t.xfs" ] && mount_one "$t" || fresh "$t"
+		done
+	fi
+	mv "$HT.new" "$HT"
+	systemctl start rest-server
+	echo "$(wc -l <"$dir/server-tokens.tsv") teams loaded"
+}
+
+cmd_purge() {
+	systemctl stop rest-server
+	for t in $(teams); do fresh "$t"; done
+	systemctl start rest-server
+	echo "purged $(teams | wc -l) teams' backups"
+}
+
+case "${1:-}" in
+load) shift; cmd_load "$@" ;;
+purge) cmd_purge ;;
+mount) for t in $(teams); do mount_one "$t"; done ;;
+umount) for t in $(teams); do umount_one "$t"; done ;;
+status)
+	echo "team list $(cat "$VERSION" 2>/dev/null || echo none)"
+	for t in $(teams); do
+		printf '%-24s %s\n' "$t" "$(df -h --output=used,size "$DATA/$t" 2>/dev/null | tail -n 1 || echo 'not mounted')"
+	done
+	;;
+*) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -68,6 +68,33 @@
 - name: Prepare component secrets
   ansible.builtin.include_tasks: "{{ domjudge_component }}.yml"
 
+- name: Install the print command (role printing's acpc-print) for the domserver container
+  when: domjudge_component == 'server' and domjudge_print_enabled
+  block:
+    - name: Create its directory
+      ansible.builtin.file:
+        path: "{{ domjudge_print_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install acpc-print
+      ansible.builtin.copy:
+        src: "{{ role_path }}/../printing/files/acpc-print"
+        dest: "{{ domjudge_print_dir }}/acpc-print"
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Tell it where the CUPS queue is
+      ansible.builtin.copy:
+        content: "{{ {'uri': domjudge_print_uri} | to_json }}\n"
+        dest: "{{ domjudge_print_dir }}/acpc-print.conf"
+        owner: root
+        group: root
+        mode: '0644'
+
 - name: Render the Compose project
   ansible.builtin.template:
     src: "{{ domjudge_component }}.compose.yml.j2"
@@ -203,6 +230,22 @@
         status_code: 200
       no_log: true
       when: domjudge_component == 'server' and domjudge_admin_login.status | default(200) == 401
+
+    # Printing and the login methods (docs/control.md, "Printing"; the contestant image's xheaders login)
+    - name: Set print_command and auth_methods
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/config"
+        method: PUT
+        url_username: admin
+        url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          print_command: "{{ (domjudge_print_dir ~ '/acpc-print [file] [original] [language] [username] [teamname] [location]') if domjudge_print_enabled else '' }}"
+          auth_methods: "{{ domjudge_auth_methods }}"
+        status_code: 200
+      no_log: true
+      when: domjudge_component == 'server' and domjudge_admin_password_file is file
 
     - name: Collect deployed compiler and compile-script versions
       ansible.builtin.command:

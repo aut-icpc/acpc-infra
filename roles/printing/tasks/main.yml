@@ -1,0 +1,78 @@
+# The CUPS queue on the control VM (hosts: control). The DOMjudge side (acpc-print in the domserver
+# container, print_command) is tasks/domjudge.yml, run on the DOMjudge server by playbooks/domjudge.yml.
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+- name: Install CUPS and the PDF printer (without cups-browsed, which announces printers)
+  ansible.builtin.apt:
+    name: [cups, printer-driver-cups-pdf]
+    install_recommends: false
+    state: present
+    update_cache: "{{ ['cups', 'printer-driver-cups-pdf'] | difference(ansible_facts.packages.keys()) | length > 0 }}"
+
+- name: Stop and disable cups-browsed if something installed it
+  ansible.builtin.systemd_service:
+    name: cups-browsed
+    state: stopped
+    enabled: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Let staff release and cancel jobs
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: lpadmin
+    append: true
+  loop: "{{ print_staff_users }}"
+
+- name: Configure CUPS
+  ansible.builtin.template:
+    src: cupsd.conf.j2
+    dest: /etc/cups/cupsd.conf
+    owner: root
+    group: lp
+    mode: "0640"
+    backup: true
+  notify: Restart CUPS
+
+- name: Flush the handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Start CUPS
+  ansible.builtin.systemd_service:
+    name: cups
+    state: started
+    enabled: true
+  when: not ansible_check_mode
+
+# Every job waits (job-hold-until-default=indefinite) until staff release it; page limits per team
+- name: Create or update the queue
+  ansible.builtin.command:
+    argv: [lpadmin, -p, "{{ print_queue }}", -E, -v, "{{ print_device_uri }}", -m, "{{ print_driver }}",
+           -o, printer-is-shared=false, -o, job-hold-until-default=indefinite, -o, printer-error-policy=retry-job,
+           -o, "job-page-limit={{ print_page_limit }}", -o, "job-quota-period={{ print_quota_period }}",
+           -D, "ACPC printer (jobs held for staff)"]
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Remove the stand-in PDF queue of role print_dummy
+  ansible.builtin.command: lpadmin -x acpc-dummy
+  register: printing_old
+  changed_when: printing_old.rc == 0
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Allow IPP from the DOMjudge server through UFW when it is active
+  ansible.builtin.command: "ufw allow from {{ print_allow_from }} to any port 631 proto tcp"
+  register: printing_ufw
+  changed_when: "'Rule added' in printing_ufw.stdout"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Check that the queue accepts jobs
+  ansible.builtin.command: lpstat -a {{ print_queue }}
+  register: printing_state
+  changed_when: false
+  failed_when: "'accepting' not in printing_state.stdout"
+  when: not ansible_check_mode

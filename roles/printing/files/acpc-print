@@ -1,0 +1,85 @@
+#!/usr/bin/python3
+"""acpc-print: DOMjudge's print_command (docs/control.md, "Printing"). Runs inside the domserver container
+(bind-mounted read-only at /opt/acpc-print), for the team page's Print tab and the image's printfile
+(POST /api/v4/printing/team):
+
+  acpc-print [file] [original] [language] [username] [teamname] [location]
+
+Lays the file out with enscript (a header with the team, its seat, the file name and page numbers on every
+page), then sends it over IPP to the CUPS queue on vm.acm5 as the team (requesting-user-name, so CUPS's
+page limits count per team), held: staff release or cancel each job on CUPS's job list. Prints one line
+for the team (DOMjudge shows it); exit 0 when the job is queued.
+Settings: /opt/acpc-print/acpc-print.conf (JSON: {"uri": "http://HOST:631/printers/QUEUE"}).
+"""
+import json, os, re, struct, subprocess, sys, tempfile, urllib.request
+
+CONF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "acpc-print.conf")
+ENSCRIPT_LANG = {"C": "c", "C++": "cpp", "Java": "java", "Kotlin": "java", "Python 3": "python",
+                 "c": "c", "cpp": "cpp", "java": "java", "kt": "java", "py3": "python", "python3": "python"}
+
+
+def attr(tag, name, value):
+    n, v = name.encode(), value.encode() if isinstance(value, str) else value
+    return struct.pack(">BH", tag, len(n)) + n + struct.pack(">H", len(v)) + v
+
+
+def ipp_print(uri, user, job_name, data):
+    """(ok, message)"""
+    http = uri.replace("ipp://", "http://", 1)
+    body = (struct.pack(">BBHI", 2, 0, 0x0002, 1) + b"\x01"
+            + attr(0x47, "attributes-charset", "utf-8")
+            + attr(0x48, "attributes-natural-language", "en")
+            + attr(0x45, "printer-uri", uri)
+            + attr(0x42, "requesting-user-name", user)
+            + attr(0x42, "job-name", job_name[:200])
+            + attr(0x49, "document-format", "application/postscript")
+            + b"\x02" + attr(0x44, "job-hold-until", "indefinite")
+            + b"\x03" + data)
+    req = urllib.request.Request(http, data=body, method="POST", headers={"Content-Type": "application/ipp"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            resp = r.read()
+    except OSError as e:
+        return False, f"the print server cannot be reached ({getattr(e, 'reason', e)})"
+    status = struct.unpack(">H", resp[2:4])[0]
+    m = re.search(rb"status-message\x00.(.{1,200}?)[\x00-\x09]", resp, re.S)
+    msg = m.group(1).decode("utf-8", "replace") if m else ""
+    jm = re.search(rb"job-id\x00\x04(....)", resp, re.S)
+    job = struct.unpack(">I", jm.group(1))[0] if jm else None
+    if status < 0x0100:
+        return True, f"job {job}" if job else "queued"
+    if "quota" in msg.lower() or status == 0x0404:
+        return False, f"this team's page limit is reached ({msg or 'quota'})"
+    return False, f"the print server refused it (IPP status 0x{status:04x} {msg})".strip()
+
+
+def main(argv):
+    if len(argv) != 6:
+        print("acpc-print: usage: acpc-print FILE ORIGINAL LANGUAGE USERNAME TEAMNAME LOCATION")
+        return 2
+    path, original, language, username, teamname, location = argv
+    conf = json.load(open(CONF))
+    seat = f", seat {location}" if location else ""
+    header = f"{teamname} ({username}){seat}: {original}||page $% of $="
+    with tempfile.NamedTemporaryFile(suffix=".ps") as ps:
+        cmd = ["enscript", "-q", "-b", header, "-f", "Courier9", "-M", "A4", "-o", ps.name]
+        lang = ENSCRIPT_LANG.get(language)
+        if lang:
+            cmd += ["-E" + lang, "--color=0"]
+        cmd.append(path)
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode not in (0, 1):      # 1: some lines were wrapped
+            print(f"cannot lay out the file (enscript: {r.stderr.strip()[-200:]})")
+            return 1
+        data = open(ps.name, "rb").read()
+    pages = data.count(b"%%Page:")
+    ok, msg = ipp_print(conf["uri"], username, f"{teamname}{seat} {original}", data)
+    if not ok:
+        print(f"Not printed: {msg}. Ask the staff.")
+        return 1
+    print(f"Sent to the printer ({pages} page{'s' if pages != 1 else ''}, {msg}): staff bring it to you{seat}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,20 @@
+# The teams' backups (docs/control.md, "Backups"; the contestant image's docs/design.md "Teams"): restic's
+# rest-server on vm.acm5 over HTTPS, every team's repository in its own small XFS filesystem (rest-server's
+# --max-size counts all teams together), made anew on every new team list.
+backup_server_version: "0.15.0"
+backup_server_url: "https://github.com/restic/rest-server/releases/download/v{{ backup_server_version }}/rest-server_{{ backup_server_version }}_linux_amd64.tar.gz"
+# rest-server's published SHA256SUMS for that file
+backup_server_sha256: 822e3d7211077305ec358a8c6548ef46307ae53f71bc6a4a6da72ac53e35e007
+# downloads on the controller (gitignored), sent to the VM: the VMs reach the internet only through AUT's portal
+backup_server_cache: "{{ playbook_dir }}/../.cache"
+backup_server_listen_address: "{{ ansible_host }}"
+# the image's backup_url
+backup_server_port: 8443
+backup_server_allow_from: "{{ contest_network }}"
+backup_server_root: /srv/acpc-backup
+# each team's filesystem (the image's backup_server_limit_mb): 70 teams x 512 MiB fit acm5's 50 GB disk even
+# when all are full; images are sparse, so only what teams store takes space
+backup_team_mb: 512
+# acpc-pki's vm.acm5 certificate (backup.acpc.internal, api.acpc.internal, its address)
+backup_server_cert_file: "{{ acpc_pki_dir }}/control.crt"
+backup_server_key_file: "{{ acpc_pki_dir }}/control.key.vault"

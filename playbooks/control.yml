@@ -1,4 +1,5 @@
-# The control VM (group control): stand-in S3 and print servers (NOT FINAL), ACPC's API server (docs/control.md).
+# The control VM (group control): the teams' backups (rest-server), printing (CUPS, held jobs), ACPC's API
+# server (docs/control.md). Needs acpc-pki's control certificate: --vault-id acpc-pki@FILE.
 #   .venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass
 - name: Deployment stage
   ansible.builtin.import_playbook: stage-warning.yml
@@ -16,11 +17,9 @@
       ansible.builtin.setup:
       tags: [always]
   roles:
-    - role: docker_compose
-      tags: [s3]
-    - role: s3_dummy
-      tags: [s3]
-    - role: print_dummy
+    - role: backup_server
+      tags: [backup]
+    - role: printing
       tags: [print]
     - role: acpc_api
       tags: [api]

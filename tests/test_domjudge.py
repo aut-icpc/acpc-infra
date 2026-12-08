@@ -17,7 +17,9 @@ class DomjudgeComposeTests(unittest.TestCase):
         values = {}
         for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
             values.update(yaml.safe_load((ROOT / path).read_text()))
-        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}},
+        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"},
+                                                             "vm.acm5": {"ansible_host": "198.18.130.15"}},
+                      groups={"control": ["vm.acm5"]},
                       lookup=lambda *args, **kwargs: "", playbook_dir="/checkout/acpc-infra/playbooks")
         for _ in range(3):
             values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
@@ -29,7 +31,9 @@ class DomjudgeComposeTests(unittest.TestCase):
         values = {}
         for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
             values.update(yaml.safe_load((ROOT / path).read_text()))
-        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"}},
+        values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"},
+                                                             "vm.acm5": {"ansible_host": "198.18.130.15"}},
+                      groups={"control": ["vm.acm5"]},
                       lookup=lambda *args, **kwargs: "", playbook_dir="/checkout/acpc-infra/playbooks")
         for _ in range(3):
             values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}

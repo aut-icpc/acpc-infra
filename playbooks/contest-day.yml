@@ -1,0 +1,196 @@
+# A new team list (a contest day; docs/control.md, "A contest day"), in this order:
+#   servers   the backup server loads it (a new version purges every team's backups there: each team's
+#             filesystem made anew) and acpc-api gets the seats and the expected versions
+#   domjudge  DOMjudge's team and account import (same names and passwords)
+#   pcs       the signed list to every contest PC acpc-api has heard of today, which purges the PC's own
+#             copies when the version is new (acpc-teams install); then acpc-pcs shows who has it
+# The list is the contestant image's live/team-list.py output (build/teams/<version>/ there): teams.json and
+# its signature, server-tokens.tsv, domjudge-*.json. Pushing the same directory again purges nothing
+# (e.g. for a PC that was off): --tags pcs.
+#
+#   .venv/bin/ansible-playbook playbooks/contest-day.yml -e team_list=../icpc-image/build/teams/VERSION \
+#       [-e expected_image=2026.12.09-1830-gabc1234] --vault-id acpc-pki@FILE -e @~/.config/acm/secrets.yml ...
+# The pcs part reaches the PCs through vm.acm5 as root, with acpc-pki's ansible-root key in your agent
+# (../acpc-pki/pki.sh ssh-add ansible-root -t 8h).
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
+- name: Check the team list
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Require team_list
+      ansible.builtin.assert:
+        that:
+          - team_list is defined
+          - (team_list ~ '/teams.json') is file
+          - (team_list ~ '/teams.json.sig') is file
+          - (team_list ~ '/server-tokens.tsv') is file
+        fail_msg: "-e team_list=DIR: the image's live/team-list.py output, signed (teams.json.sig)"
+        quiet: true
+
+    - name: Read its version
+      ansible.builtin.set_fact:
+        contest_list: "{{ lookup('ansible.builtin.file', team_list ~ '/teams.json') | from_json }}"
+
+    - name: Say which
+      ansible.builtin.debug:
+        msg: "team list {{ contest_list.version }}: {{ contest_list.teams | length }} teams"
+
+- name: The servers on the control VM
+  hosts: control
+  gather_facts: false
+  become: true
+  tags: [servers]
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: A private directory in RAM for the list
+      ansible.builtin.file:
+        path: /run/acpc-teamlist
+        state: directory
+        mode: "0700"
+
+    - name: Copy the list and the tokens
+      ansible.builtin.copy:
+        src: "{{ team_list }}/{{ item }}"
+        dest: "/run/acpc-teamlist/{{ item }}"
+        mode: "0600"
+      loop: [teams.json, server-tokens.tsv]
+      no_log: true
+
+    - name: Load it on the backup server (a new version purges every team's backups there)
+      ansible.builtin.command: /usr/local/sbin/acpc-backup-admin load /run/acpc-teamlist
+      register: contest_backup
+      changed_when: true
+
+    - name: Show what it did
+      ansible.builtin.debug:
+        var: contest_backup.stdout_lines
+
+    - name: Give acpc-api the seats
+      ansible.builtin.copy:
+        src: "{{ team_list }}/teams.json"
+        dest: /etc/acpc-api/teams.json
+        mode: "0600"
+
+    - name: Tell acpc-pcs what to expect
+      ansible.builtin.copy:
+        content: "{{ {'teams': hostvars['localhost'].contest_list.version, 'image': expected_image | default('')} | to_json }}\n"
+        dest: /etc/acpc-api/expected.json
+        mode: "0644"
+
+    - name: Restart acpc-api (it reads the tokens and seats at start)
+      ansible.builtin.systemd_service:
+        name: acpc-api
+        state: restarted
+
+  post_tasks:
+    - name: Remove the copies
+      ansible.builtin.file:
+        path: /run/acpc-teamlist
+        state: absent
+
+- name: DOMjudge's teams and accounts
+  hosts: domjudge_servers
+  gather_facts: false
+  tags: [domjudge]
+  tasks:
+    # DOMjudge's import updates teams and accounts with the same ids and adds new ones; teams of an
+    # older list stay in DOMjudge (disable them there, or start a new contest)
+    - name: Import the teams, then their accounts
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/users/{{ item }}"
+        method: POST
+        url_username: admin
+        url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+        force_basic_auth: true
+        body_format: form-multipart
+        body:
+          json:
+            content: "{{ lookup('ansible.builtin.file', team_list ~ '/domjudge-' ~ item ~ '.json') }}"
+            filename: "{{ item }}.json"
+            mime_type: application/json
+        status_code: 200
+      loop: [teams, accounts]
+      no_log: true
+      delegate_to: localhost
+
+- name: Find the contest PCs
+  hosts: control
+  gather_facts: false
+  become: true
+  tags: [pcs]
+  tasks:
+    - name: The PCs acpc-api heard of today
+      ansible.builtin.command: /usr/local/bin/acpc-pcs --ips --since "{{ pcs_since | default('1d') }}"
+      register: contest_pcs
+      changed_when: false
+
+    - name: Add them
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: contest_pcs
+        ansible_host: "{{ item }}"
+        ansible_user: root
+        ansible_port: 22
+        ansible_python_interpreter: /usr/bin/python3
+        # through vm.acm5 (the only host the PCs' firewall lets in), the agent's ansible-root key; a PC's
+        # host key changes at every boot
+        ansible_ssh_common_args: >-
+          -F {{ lookup('env', 'HOME') }}/.ssh/config -J {{ inventory_hostname }}
+          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+      loop: "{{ contest_pcs.stdout_lines }}"
+
+- name: The signed list to every PC
+  hosts: contest_pcs
+  gather_facts: false
+  tags: [pcs]
+  ignore_unreachable: true
+  tasks:
+    - name: A private directory in RAM
+      ansible.builtin.file:
+        path: /run/acpc-teams-incoming
+        state: directory
+        mode: "0700"
+
+    - name: Copy it with its signature
+      ansible.builtin.copy:
+        src: "{{ team_list }}/{{ item }}"
+        dest: "/run/acpc-teams-incoming/{{ item }}"
+        mode: "0600"
+      loop: [teams.json, teams.json.sig]
+
+    - name: Install it (a new version purges this PC's backups; refused while a team is logged in)
+      ansible.builtin.command: /usr/local/sbin/acpc-teams install /run/acpc-teams-incoming/teams.json
+      register: contest_install
+      changed_when: true
+      failed_when: contest_install.rc not in [0, 2]
+
+    - name: Say when a team is logged in
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: a team is logged in; log it out and run --tags pcs again (or -e force=1)"
+      when: contest_install.rc == 2 and not (force | default(false) | bool)
+
+    - name: Install it anyway (-e force=1)
+      ansible.builtin.command: /usr/local/sbin/acpc-teams install /run/acpc-teams-incoming/teams.json --force
+      changed_when: true
+      when: contest_install.rc == 2 and (force | default(false) | bool)
+
+- name: Who has it
+  hosts: control
+  gather_facts: false
+  become: true
+  tags: [pcs]
+  tasks:
+    - name: acpc-pcs (the PCs' heartbeats carry the list's version within 5 minutes)
+      ansible.builtin.command: /usr/local/bin/acpc-pcs --since "{{ pcs_since | default('1d') }}"
+      register: contest_table
+      changed_when: false
+
+    - name: Show it
+      ansible.builtin.debug:
+        var: contest_table.stdout_lines

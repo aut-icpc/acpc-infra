@@ -9,3 +9,4 @@ __pycache__/
 inventory/host_vars/*/vault.yml
 backups/
 inventory/hosts.yml
+.cache/

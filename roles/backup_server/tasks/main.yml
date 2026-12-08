@@ -1,0 +1,178 @@
+# restic's rest-server for the teams' backups (docs/control.md, "Backups"). The team list is loaded by
+# playbooks/contest-day.yml (acpc-backup-admin load); this role installs the server.
+- name: Check that vm.acm5's certificate is there
+  ansible.builtin.assert:
+    that:
+      - backup_server_cert_file is file
+      - backup_server_key_file is file
+    fail_msg: >-
+      {{ backup_server_cert_file }} or its key is missing: in acpc-pki,
+      ./pki.sh issue control DNS:backup.acpc.internal,DNS:api.acpc.internal,IP:{{ ansible_host }}
+    quiet: true
+
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
+# Refresh apt's lists only when something is missing, so a rerun works without internet.
+- name: Install XFS's tools and htpasswd
+  ansible.builtin.apt:
+    name: [xfsprogs, apache2-utils]
+    install_recommends: false
+    state: present
+    update_cache: "{{ ['xfsprogs', 'apache2-utils'] | difference(ansible_facts.packages.keys()) | length > 0 }}"
+
+- name: Download rest-server on the controller
+  ansible.builtin.get_url:
+    url: "{{ backup_server_url }}"
+    dest: "{{ backup_server_cache }}/{{ backup_server_url | basename }}"
+    checksum: "sha256:{{ backup_server_sha256 }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Create the cache directory for the copy
+  ansible.builtin.file:
+    path: /var/cache/acpc-backup
+    state: directory
+    mode: "0700"
+
+- name: Send it to the VM
+  ansible.builtin.copy:
+    src: "{{ backup_server_cache }}/{{ backup_server_url | basename }}"
+    dest: "/var/cache/acpc-backup/{{ backup_server_url | basename }}"
+    mode: "0600"
+  register: backup_server_tarball
+
+- name: Install the binary
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd /var/cache/acpc-backup
+    echo "{{ backup_server_sha256 }}  {{ backup_server_url | basename }}" | sha256sum -c --quiet
+    tar -xzf {{ backup_server_url | basename }} --strip-components=1 --wildcards '*/rest-server'
+    install -m 0755 rest-server /usr/local/bin/rest-server
+    rm -f rest-server
+  args:
+    executable: /bin/bash
+  when: backup_server_tarball is changed
+  notify: Restart rest-server
+
+- name: Create its user
+  ansible.builtin.user:
+    name: rest-server
+    system: true
+    shell: /usr/sbin/nologin
+    home: /nonexistent
+    create_home: false
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /etc/acpc-backup, group: rest-server, mode: "0750"}
+    - {path: "{{ backup_server_root }}", group: root, mode: "0711"}
+    - {path: "{{ backup_server_root }}/images", group: root, mode: "0700"}
+    - {path: "{{ backup_server_root }}/data", group: root, mode: "0711"}
+
+- name: Install the certificate
+  ansible.builtin.copy:
+    src: "{{ backup_server_cert_file }}"
+    dest: /etc/acpc-backup/server.crt
+    owner: root
+    group: rest-server
+    mode: "0640"
+  notify: Restart rest-server
+
+- name: Install its key (decrypted on the way, vault ID acpc-pki)
+  ansible.builtin.copy:
+    src: "{{ backup_server_key_file }}"
+    dest: /etc/acpc-backup/server.key
+    owner: root
+    group: rest-server
+    mode: "0640"
+    decrypt: true
+  no_log: true
+  notify: Restart rest-server
+
+- name: Write the admin script's settings
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (role backup_server).
+      ROOT={{ backup_server_root }}
+      TEAM_MB={{ backup_team_mb }}
+    dest: /etc/acpc-backup/admin.conf
+    mode: "0600"
+
+- name: Install the admin script
+  ansible.builtin.copy:
+    src: acpc-backup-admin
+    dest: /usr/local/sbin/acpc-backup-admin
+    mode: "0755"
+
+- name: Start with an empty passwords file
+  ansible.builtin.copy:
+    content: ""
+    dest: /etc/acpc-backup/htpasswd
+    owner: root
+    group: rest-server
+    mode: "0640"
+    force: false
+
+- name: Install the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - acpc-backup-mounts.service
+    - rest-server.service
+  notify: Restart rest-server
+
+- name: Start them
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: started
+    enabled: true
+    daemon_reload: true
+  loop:
+    - acpc-backup-mounts.service
+    - rest-server.service
+  when: not ansible_check_mode
+
+- name: Allow it through UFW when UFW is active
+  ansible.builtin.command: "ufw allow from {{ backup_server_allow_from }} to any port {{ backup_server_port }} proto tcp"
+  register: backup_server_ufw
+  changed_when: "'Rule added' in backup_server_ufw.stdout"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Flush the handlers
+  ansible.builtin.meta: flush_handlers
+
+- name: Check that it answers (401 without a login)
+  ansible.builtin.uri:
+    url: "https://{{ backup_server_listen_address }}:{{ backup_server_port }}/"
+    ca_path: /etc/acpc-backup/server.crt
+    validate_certs: false
+    status_code: [401, 404]
+  register: backup_server_check
+  retries: 10
+  delay: 2
+  until: backup_server_check.status in [401, 404]
+  when: not ansible_check_mode
+
+# The stand-in S3 server (role s3_dummy until 2026-12-08) is replaced: stopped, its data left in
+# /opt/acpc-s3 (test backups only; delete by hand)
+- name: Stop the old stand-in S3 server
+  ansible.builtin.shell: |
+    [ -f /opt/acpc-s3/compose.yml ] || exit 0
+    docker compose --project-name acpc-s3 -f /opt/acpc-s3/compose.yml down && echo stopped
+  register: backup_server_old_s3
+  changed_when: "'stopped' in backup_server_old_s3.stdout"
+  failed_when: false
+  when: not ansible_check_mode

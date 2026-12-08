@@ -1,0 +1,19 @@
+# Printing (docs/control.md, "Printing"; decided 2026-12-08): teams print through DOMjudge (the team page's
+# Print tab, or the image's printfile through its API); DOMjudge's print_command (files/acpc-print) lays
+# the file out and sends it to this CUPS queue on vm.acm5, held; staff release or cancel each job.
+print_queue: acpc
+# The printer. Until the real one is known: a PDF queue (files in /var/spool/cups-pdf on vm.acm5).
+# A network printer, e.g.: print_device_uri: "socket://172.23.x.y:9100" with print_driver: "drv:///sample.drv/generic.ppd"
+print_device_uri: "cups-pdf:/"
+print_driver: lsb/usr/cups-pdf/CUPS-PDF_opt.ppd
+print_listen_address: "{{ ansible_host }}"
+# Only DOMjudge's server sends jobs (IPP); staff use CUPS's job list through an SSH tunnel to vm.acm5.
+print_allow_from: "{{ hostvars[domjudge_server_host].ansible_host }}"
+# Pages per team per print_quota_period seconds (CUPS quotas, counted per team: DOMjudge sends the job
+# as the team)
+print_page_limit: 100
+print_quota_period: 86400
+# Staff who may release and cancel jobs (CUPS's @SYSTEM: group lpadmin)
+print_staff_users: ["{{ ansible_user }}"]
+# where the domserver container reads acpc-print (bind-mounted read-only)
+print_command_dir: /opt/acpc-print

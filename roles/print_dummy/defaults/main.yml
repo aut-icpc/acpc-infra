@@ -1,7 +1,0 @@
-# NOT FINAL: a stand-in print server so printing can be tried end to end (docs/control.md). It prints
-# to PDF files, not paper. The print design (who sends what, accounting, the real printers) is open.
-print_dummy_queue: acpc-dummy
-print_dummy_listen_address: "{{ ansible_host }}"
-# Who may print: the contest network (contest_network in inventory/hosts.yml).
-print_dummy_allow_from: "{{ contest_network }}"
-print_dummy_output_directory: /var/spool/cups-pdf
