@@ -22,6 +22,15 @@
     state: present
     update_cache: "{{ ['xfsprogs', 'apache2-utils'] | difference(ansible_facts.packages.keys()) | length > 0 }}"
 
+- name: Create the controller's download cache
+  ansible.builtin.file:
+    path: "{{ backup_server_cache }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
 - name: Download rest-server on the controller
   ansible.builtin.get_url:
     url: "{{ backup_server_url }}"
