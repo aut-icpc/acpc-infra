@@ -166,13 +166,22 @@
   until: backup_server_check.status in [401, 404]
   when: not ansible_check_mode
 
-# The stand-in S3 server (role s3_dummy until 2026-12-08) is replaced: stopped, its data left in
-# /opt/acpc-s3 (test backups only; delete by hand)
-- name: Stop the old stand-in S3 server
+# The stand-in S3 server (role s3_dummy until 2026-12-08) is gone: nothing uses it (user, 2026-12-08).
+# Its containers, volumes, files (test backups only) and firewall rule are removed.
+- name: Remove the old stand-in S3 server
   ansible.builtin.shell: |
-    [ -f /opt/acpc-s3/compose.yml ] || exit 0
-    docker compose --project-name acpc-s3 -f /opt/acpc-s3/compose.yml down && echo stopped
+    set -u
+    out=""
+    if [ -f /opt/acpc-s3/compose.yml ]; then
+      docker compose --project-name acpc-s3 -f /opt/acpc-s3/compose.yml down --volumes --rmi all >/dev/null 2>&1 || true
+      out="$out containers"
+    fi
+    if [ -e /opt/acpc-s3 ]; then rm -rf /opt/acpc-s3; out="$out files"; fi
+    if command -v ufw >/dev/null && ufw status | grep -q '8333/tcp'; then
+      ufw status numbered | sed -n 's/^\[ *\([0-9]*\)\].*8333\/tcp.*/\1/p' | sort -rn | while read -r n; do ufw --force delete "$n" >/dev/null; done
+      out="$out firewall"
+    fi
+    echo "removed:${out:- nothing}"
   register: backup_server_old_s3
-  changed_when: "'stopped' in backup_server_old_s3.stdout"
-  failed_when: false
+  changed_when: "'removed: nothing' not in backup_server_old_s3.stdout"
   when: not ansible_check_mode
