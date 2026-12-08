@@ -3,7 +3,7 @@
 # the file out and sends it to this CUPS queue on vm.acm5, held; staff release or cancel each job.
 print_queue: acpc
 # The printer. Until the real one is known: a PDF queue (files in /var/spool/cups-pdf on vm.acm5).
-# A network printer, e.g.: print_device_uri: "socket://172.23.x.y:9100" with print_driver: "drv:///sample.drv/generic.ppd"
+# A network printer, e.g.: print_device_uri: "socket://PRINTER-ADDRESS:9100" with print_driver: "drv:///sample.drv/generic.ppd"
 print_device_uri: "cups-pdf:/"
 print_driver: lsb/usr/cups-pdf/CUPS-PDF_opt.ppd
 print_listen_address: "{{ ansible_host }}"
