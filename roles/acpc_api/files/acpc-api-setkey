@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-"""acpc-api-setkey CONFIG: the PCs' key on stdin; writes its bcrypt hash into CONFIG (JSON) unless the hash
-there already matches it. Prints "changed" or "unchanged". Role acpc_api."""
+"""acpc-api-setkey CONFIG: the PCs' key on stdin; CONFIG (JSON) becomes {"pc_key_hash": its bcrypt hash}, and
+nothing else (the old server kept the teams' passwords there). Prints "changed" or "unchanged". Role acpc_api."""
 import json, os, sys
 import bcrypt
 
@@ -13,10 +13,13 @@ try:
 except (OSError, ValueError):
     cfg = {}
 h = cfg.get("pc_key_hash", "")
-if h and bcrypt.checkpw(key, h.encode()):
+# only the hash stays: the old server's config held the teams' passwords and the key itself
+if h and bcrypt.checkpw(key, h.encode()) and set(cfg) == {"pc_key_hash"}:
     print("unchanged")
     sys.exit(0)
-cfg["pc_key_hash"] = bcrypt.hashpw(key, bcrypt.gensalt(10)).decode()
+if not (h and bcrypt.checkpw(key, h.encode())):
+    h = bcrypt.hashpw(key, bcrypt.gensalt(10)).decode()
+cfg = {"pc_key_hash": h}
 fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump(cfg, f)
