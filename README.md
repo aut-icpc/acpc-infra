@@ -28,7 +28,10 @@ Before any real use:
    acpc-pki: in the repository, **not deployed** (docs/domjudge.md, "Next deployment"). Then remove the test
    team `team01` after the contestant image's lab test.
 2. Contest data: import the real teams and affiliations (the same names and passwords as the contestant
-   image's `teams.yml`, so its `submit` can log in), the problems, the contest and its time limits.
+   image's team list, so its `submit` can log in), the problems, the contest and its time limits.
+   **Every new team list (a new contest day) purges all backups** (decided 2026-12-08, contestant image
+   `TODO.md` item 5): first wipe every team's repository on the backup server (item 6) and load the new
+   teams, then DOMjudge's import, then the signed list goes to the PCs, which purge their own copies.
 3. acm4's slower CPU: set time limits for the slowest judgehost, or judge on acm2 and acm3 only
    (docs/domjudge.md, "Placement").
 4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
@@ -40,18 +43,20 @@ Before any real use:
 
 The stand-ins on vm.acm5 (docs/control.md):
 
-6. S3: choose and set up the real server (per-team isolation including listing, storage, a copy of the
-   backups, a load test with every team uploading every 2 minutes). Storage: the contestant image keeps at
-   most 400 MiB per team at the peak (checkpoints of at most 100 MiB before compression, in chains of a full
-   one and small increments, 2 chains kept), so about 28 GiB for 70 teams in the worst case; real teams need a
-   few MB. Teams of other days add up unless the bucket is cleared in between.
-7. Printing: the API is designed (2026-12-06, the contestant image's `docs/acpc-api.md`) and its client,
-   `printfile`, is in the image. Left: the print part of `acpc-api` (role `acpc_api`, port 8631 on vm.acm5,
-   which answers `503 unavailable` for printing until then): it
-   checks each request's SigV4 signature (the team's password, as S3 does), prints the team's seat
-   (`location` in `teams.yml`, also for DOMjudge's import), page limits, the real printers, and staff's
-   open/close and cancel.
-   DOMjudge's own printing stays as a fallback.
+6. Backups: **restic's `rest-server` replaces S3** (decided 2026-12-08; contestant image `TODO.md` item 2).
+   `--private-repos` (each team only its own repository), htpasswd of bcrypt hashes of a token derived from
+   the team's password (the server never sees the password, which encrypts the backups), TLS with a
+   certificate from ACPC's CA, no `--append-only` (the PCs prune their own repositories). rest-server's
+   `--max-size` counts all teams together, so each team's directory is its own XFS filesystem (an image
+   file, e.g. 1 GiB, loop-mounted; XFS has no `lost+found` inside the repository). **Purge on every new team
+   list:** each team's filesystem made anew. To test first: restic against a full team filesystem. Then a
+   load test (every team backing up every 2 minutes) and a copy of the backups.
+7. Printing: **through DOMjudge** (decided 2026-12-08; contestant image `TODO.md` item 3), replacing the
+   planned print part of `acpc-api`. Teams print from the team page or with `printfile`, which calls
+   DOMjudge's `POST /api/v4/printing/team`. DOMjudge's `print_command` lays the file out with a header
+   (team, seat from the team's `location`, file) and queues it **held** on a CUPS queue on vm.acm5
+   (`lp -H hold -U [teamname]`); staff check and release or cancel each job on CUPS's web page; page limits
+   per team with CUPS quotas. The domserver container needs `enscript` and a CUPS client.
 
 Robustness:
 
