@@ -5,9 +5,10 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/sbin/acpc-api --config ${CREDENTIALS_DIRECTORY}/config --htpasswd ${CREDENTIALS_DIRECTORY}/htpasswd --teams ${CREDENTIALS_DIRECTORY}/teams --cert ${CREDENTIALS_DIRECTORY}/cert --key ${CREDENTIALS_DIRECTORY}/key --state ${STATE_DIRECTORY} --listen {{ acpc_api_listen_address }}:{{ acpc_api_port }}
+ExecStart=/usr/local/sbin/acpc-api --config ${CREDENTIALS_DIRECTORY}/config --htpasswd ${CREDENTIALS_DIRECTORY}/htpasswd --teams ${CREDENTIALS_DIRECTORY}/teams --teams-sig ${CREDENTIALS_DIRECTORY}/teams-sig --cert ${CREDENTIALS_DIRECTORY}/cert --key ${CREDENTIALS_DIRECTORY}/key --state ${STATE_DIRECTORY} --listen {{ acpc_api_listen_address }}:{{ acpc_api_port }}
 LoadCredential=config:/etc/acpc-api/config.json
 LoadCredential=teams:/etc/acpc-api/teams.json
+LoadCredential=teams-sig:/etc/acpc-api/teams.json.sig
 LoadCredential=htpasswd:/etc/acpc-backup/htpasswd
 LoadCredential=cert:/etc/acpc-backup/server.crt
 LoadCredential=key:/etc/acpc-backup/server.key

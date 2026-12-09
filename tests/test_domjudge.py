@@ -15,7 +15,7 @@ class DomjudgeComposeTests(unittest.TestCase):
     def values(self, hostname="vm.acm1"):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         values = {}
-        for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
+        for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/all.yml", "inventory/group_vars/domjudge.yml"]:
             values.update(yaml.safe_load((ROOT / path).read_text()))
         values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"},
                                                              "vm.acm5": {"ansible_host": "198.18.130.15"}},
@@ -29,7 +29,7 @@ class DomjudgeComposeTests(unittest.TestCase):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         env.filters["to_json"] = json.dumps
         values = {}
-        for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/domjudge.yml"]:
+        for path in ["roles/domjudge/defaults/main.yml", "inventory/group_vars/all.yml", "inventory/group_vars/domjudge.yml"]:
             values.update(yaml.safe_load((ROOT / path).read_text()))
         values.update(inventory_hostname=hostname, hostvars={"vm.acm1": {"ansible_host": "198.18.130.11"},
                                                              "vm.acm5": {"ansible_host": "198.18.130.15"}},

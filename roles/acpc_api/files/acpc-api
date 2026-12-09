@@ -5,6 +5,12 @@
   POST /v1/boots        a PC booted                       user acpc-pc, the PCs' key
   POST /v1/heartbeats   a PC is still on (every 5 min)    user acpc-pc, the PCs' key
   POST /v1/logins       a team logged in or out           the team's name and token
+  GET  /v1/teamlist     the signed team list in use       user acpc-pc, the PCs' key
+
+The replies to boots and heartbeats name the team list's version ("teams_version"): a PC with an older one
+fetches it from /v1/teamlist and installs it (the image's acpc-record and acpc-teams, which check the
+signature and take only a newer version: TODO 2b, decided 2026-12-09). The list is TEAMS as
+contest-day.yml copied it, with its signature TEAMS_SIG; the server serves both byte for byte.
 
 HTTPS (vm.acm5's certificate from ACPC's CA), HTTP Basic authentication. The server keeps only bcrypt
 hashes: the PCs' key's in CONFIG, the teams' tokens in rest-server's passwords file (the same tokens log
@@ -12,7 +18,8 @@ the teams in to their backups; HMAC-SHA256 of the team's password, which never l
 Idempotency-Key of the same sender gets 200 and makes no second record. Records go to STATE/records.jsonl,
 one JSON object per line (the staff's acpc-pcs reads it).
 
-  acpc-api --config FILE --htpasswd FILE --teams FILE --cert FILE --key FILE --state DIR --listen HOST:PORT
+  acpc-api --config FILE --htpasswd FILE --teams FILE [--teams-sig FILE] --cert FILE --key FILE --state DIR
+           --listen HOST:PORT
 CONFIG is JSON: {"pc_key_hash": "$2y$..."}; TEAMS is the loaded team list (name, uid, location, version).
 """
 import argparse, base64, hashlib, http.server, json, os, re, ssl, sys, threading, time
@@ -95,7 +102,8 @@ class Auth:
         return ok
 
 
-def make_handler(auth, teams, store):
+def make_handler(auth, teams, store, teamlist=None):
+    """teamlist: {"version", "list", "sig"} (base64 of the files) or None (none loaded, or unsigned)"""
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "acpc-api/2"
         sys_version = ""
@@ -168,8 +176,18 @@ def make_handler(auth, teams, store):
             return out
 
         def do_GET(self):
-            if self.path.split("?")[0] == "/v1/health":
+            path = self.path.split("?")[0]
+            if path == "/v1/health":
                 return self.send(200, {"ok": True})
+            if path == "/v1/teamlist":
+                by = self.user()
+                if not by:
+                    return
+                if by != PC_USER:
+                    return self.err(403, "forbidden", "This key cannot fetch the team list.")
+                if not teamlist:
+                    return self.err(404, "not_found", "No signed team list loaded.")
+                return self.send(200, teamlist)
             self.err(404, "not_found", "No such endpoint.")
 
         def do_POST(self):
@@ -201,7 +219,10 @@ def make_handler(auth, teams, store):
                 who = f"team {by} {rec['event']}" if by != PC_USER else "boot"
                 self.log_message("record %d: %s from %s (%s, %s, teams %s)", r["id"], who, rec["peer"],
                                  rec["machine"], rec.get("version", "?"), rec.get("teams_version", "?"))
-            self.send(201 if new else 200, {"ok": True, "id": r["id"]})
+            reply = {"ok": True, "id": r["id"]}
+            if by == PC_USER:
+                reply["teams_version"] = teamlist["version"] if teamlist else "none"
+            self.send(201 if new else 200, reply)
 
         def log_message(self, fmt, *a):
             print(f"{self.client_address[0]} {fmt % a}", flush=True)
@@ -209,10 +230,28 @@ def make_handler(auth, teams, store):
     return H
 
 
+def load_teamlist(teams_file, sig_file):
+    """the list and its signature as served at /v1/teamlist, or None without a signature or a version"""
+    try:
+        with open(teams_file, "rb") as f:
+            raw = f.read()
+        sig = b""
+        if sig_file:
+            with open(sig_file, "rb") as f:
+                sig = f.read()
+        version = json.loads(raw).get("version", "none")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not sig or not isinstance(version, str) or version == "none":
+        return None
+    return {"version": version, "list": base64.b64encode(raw).decode(), "sig": base64.b64encode(sig).decode()}
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     for o in ("--config", "--htpasswd", "--teams", "--cert", "--key", "--state", "--listen"):
         ap.add_argument(o, required=True)
+    ap.add_argument("--teams-sig")
     a = ap.parse_args()
     cfg = json.load(open(a.config))
     if not cfg.get("pc_key_hash", "").startswith("$2"):
@@ -223,17 +262,19 @@ def main():
         teams = {}
     if PC_USER in teams:
         sys.exit(f"acpc-api: no team may be called {PC_USER}")
+    teamlist = load_teamlist(a.teams, a.teams_sig)
     host, port = a.listen.rsplit(":", 1)
     store = Store(os.path.join(a.state, "records.jsonl"))
     srv = http.server.ThreadingHTTPServer((host, int(port)),
-                                          make_handler(Auth(cfg["pc_key_hash"], a.htpasswd), teams, store))
+                                          make_handler(Auth(cfg["pc_key_hash"], a.htpasswd), teams, store, teamlist))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(a.cert, a.key)
     # the handshake happens on the first read, in the request's own thread: a slow client never holds up accept
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     srv.daemon_threads = True
-    print(f"acpc-api: {len(teams)} teams, {store.n} records, listening on https://{a.listen}", flush=True)
+    print(f"acpc-api: {len(teams)} teams, list {teamlist['version'] if teamlist else 'none (or unsigned)'}, "
+          f"{store.n} records, listening on https://{a.listen}", flush=True)
     srv.serve_forever()
 
 

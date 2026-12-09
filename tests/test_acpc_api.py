@@ -129,5 +129,91 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([r["kind"] for r in self.records()], ["boot", "login"])
 
 
+class TeamListTests(ApiTests):
+    """/v1/teamlist and the versions in the replies (the image's TODO 2b): a PC that missed the push fetches it"""
+    LIST = b'{"format": 1, "version": "2026.12.09-1500-test2", "teams": []}\n'
+    SIG = b"\x01signature\x02"
+
+    def setUp(self):
+        self.tl_dir = tempfile.mkdtemp()
+        lst, sig = os.path.join(self.tl_dir, "teams.json"), os.path.join(self.tl_dir, "teams.json.sig")
+        open(lst, "wb").write(self.LIST)
+        open(sig, "wb").write(self.SIG)
+        self.teamlist = api.load_teamlist(lst, sig)
+        real = api.make_handler
+        api.make_handler = lambda auth, teams, store: real(auth, teams, store, self.teamlist)
+        try:
+            super().setUp()
+        finally:
+            api.make_handler = real
+
+    def tearDown(self):
+        super().tearDown()
+        shutil.rmtree(self.tl_dir)
+
+    def get(self, path, user=api.PC_USER, secret=PC_KEY):
+        req = urllib.request.Request(self.base + path, headers={"Authorization": basic(user, secret)})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_unsigned_or_empty_list_is_not_served(self):
+        lst = os.path.join(self.tl_dir, "teams.json")
+        self.assertIsNone(api.load_teamlist(lst, None))
+        empty = os.path.join(self.tl_dir, "empty.sig")
+        open(empty, "w").close()
+        self.assertIsNone(api.load_teamlist(lst, empty))
+        none = os.path.join(self.tl_dir, "none.json")
+        open(none, "w").write('{"version": "none", "teams": []}')
+        self.assertIsNone(api.load_teamlist(none, os.path.join(self.tl_dir, "teams.json.sig")))
+
+    def test_served_byte_for_byte_to_the_pcs_only(self):
+        code, j = self.get("/v1/teamlist")
+        self.assertEqual(code, 200)
+        self.assertEqual(j["version"], "2026.12.09-1500-test2")
+        self.assertEqual((base64.b64decode(j["list"]), base64.b64decode(j["sig"])), (self.LIST, self.SIG))
+        self.assertEqual(self.get("/v1/teamlist", user="team01", secret=TOKENS["team01"])[0], 403)
+        self.assertEqual(self.get("/v1/teamlist", secret="wrong" * 8)[0], 401)
+
+    def test_replies_name_the_version(self):
+        self.assertEqual(self.post("/v1/boots", self.FACTS)[1]["teams_version"], "2026.12.09-1500-test2")
+        self.assertEqual(self.post("/v1/heartbeats", self.FACTS, idem="hb-key-00002")[1]["teams_version"],
+                         "2026.12.09-1500-test2")
+        self.assertNotIn("teams_version", self.post("/v1/logins", dict(self.FACTS, event="login"), user="team01",
+                                                     secret=TOKENS["team01"], idem="login-key-0002")[1])
+
+    @unittest.skipUnless(IMAGE_RECORD.exists(), "the contestant image's repository is not next to this one")
+    def test_image_client_fetches_only_a_newer_list(self):
+        rec = load(IMAGE_RECORD, "acpc_record_fetch")
+        rec.facts = lambda: dict(self.FACTS)
+        rec.FETCH_DIR = os.path.join(self.tl_dir, "fetch")
+        ours = {"v": "2026.12.08-2114-test"}
+        rec.read = lambda p, default="": ours["v"] if p == "/run/acpc-teams/version" else default
+        calls = []
+
+        def run(argv, **kw):
+            d = os.path.dirname(argv[2])
+            calls.append((argv[3:], open(argv[2], "rb").read(), open(argv[2] + ".sig", "rb").read(), d))
+            return types.SimpleNamespace(returncode=0)
+        rec.subprocess = types.SimpleNamespace(run=run)
+        srv = rec.Server(self.base, 5, rec.PC_KEY_ID, PC_KEY)
+        reply = rec.send(srv, "/v1/heartbeats", "heartbeat", {"team": None}, [], False)
+        self.assertTrue(rec.fetch_teamlist(srv, reply))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:3], (["--force", "--newer"], self.LIST, self.SIG))
+        self.assertFalse(os.path.exists(calls[0][3]))          # the fetched copy is removed
+        for v in ("2026.12.09-1500-test2", "2026.12.10-0900"):  # the same, or ours is newer: no fetch
+            ours["v"] = v
+            self.assertTrue(rec.fetch_teamlist(srv, reply))
+        ours["v"] = "none"
+        self.assertTrue(rec.fetch_teamlist(srv, reply))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(rec.fetch_teamlist(srv, {"teams_version": "none"}))
+        self.assertTrue(rec.fetch_teamlist(srv, {}))
+        self.assertEqual(len(calls), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

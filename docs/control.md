@@ -36,9 +36,18 @@ a backup made with another password. The list is the contestant image's `live/te
 2. **domjudge:** DOMjudge's team and account import (same names and passwords). Teams of an older list
    stay in DOMjudge: disable them there or start a new contest.
 3. **pcs:** the signed list to every PC acpc-api heard of in the last day (`-e pcs_since=2h`), as root
-   through this VM. Each PC purges its own backups when the version is new; a PC with a team logged in
-   refuses (`-e force=1` overrides). Then `acpc-pcs`: every PC should show the new list within 5 minutes
-   (heartbeats). A PC that was off keeps its old list until the next push: `--tags pcs` again.
+   through this VM. Each PC purges its own backups when the version is new, and **a team still logged in
+   is logged out** (`acpc-teams install --force`; decided 2026-12-09: passwords never change during a
+   contest, so a new list only comes between contest days). Then `acpc-pcs`: every PC should show the new
+   list within 5 minutes (heartbeats).
+
+**A PC that missed the push** (off, or unreachable) fetches the list itself: acpc-api serves the signed
+list step 1 gave it (`GET /v1/teamlist`, the PCs' key) and names its version in every reply to a boot or a
+heartbeat; a PC with an older version fetches it and installs it the same way (signature checked, team
+logged out). It takes **only a newer version** (versions are times): a signed old list replayed by whoever
+holds or fakes this server would otherwise roll a PC back and purge its backups. The cost: a wrong list
+loaded here spreads to every PC by itself within 5 minutes; load the right one (a newer version) to undo
+it.
 
 ```sh
 ../acpc-pki/pki.sh ssh-add ansible-root -t 8h
@@ -96,6 +105,9 @@ DOMjudge's message: queued, how many pages.
   keeps its bcrypt hash in `/etc/acpc-api/config.json`, from the image's `pc_report_key`); a team's name and
   token for its logins, checked against rest-server's passwords file. Each only on its own paths. A
   repeated `Idempotency-Key` is recorded once.
+* **The team list:** `GET /v1/teamlist` (the PCs' key) gives `/etc/acpc-api/teams.json` and its signature
+  `teams.json.sig` byte for byte (base64 in JSON), as contest-day.yml copied them; replies to boots and
+  heartbeats carry `teams_version`. Without a signature nothing is served.
 * **Records:** `/var/lib/acpc-api/records.jsonl`, one JSON object per line: `kind` (`boot`, `heartbeat`,
   `login`), `event`, `team`, `location`, `machine` (MAC), `peer` (the address the request came from),
   `addresses`, `version` (image), `teams_version`, `clock` (chrony synchronised, offset), `cache`/`clone`

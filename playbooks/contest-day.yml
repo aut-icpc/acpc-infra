@@ -3,7 +3,9 @@
 #             filesystem made anew) and acpc-api gets the seats and the expected versions
 #   domjudge  DOMjudge's team and account import (same names and passwords)
 #   pcs       the signed list to every contest PC acpc-api has heard of today, which purges the PC's own
-#             copies when the version is new (acpc-teams install); then acpc-pcs shows who has it
+#             copies when the version is new and logs a team out (acpc-teams install --force); then
+#             acpc-pcs shows who has it. A PC that misses the push fetches the list from acpc-api at its
+#             next boot or heartbeat (TODO 2b of the image).
 # The list is the contestant image's live/team-list.py output (build/teams/<version>/ there): teams.json and
 # its signature, server-tokens.tsv, domjudge-*.json. Pushing the same directory again purges nothing
 # (e.g. for a PC that was off): --tags pcs.
@@ -71,11 +73,14 @@
       ansible.builtin.debug:
         var: contest_backup.stdout_lines
 
-    - name: Give acpc-api the seats
+    # the seats, and the signed list the PCs fetch when they missed the push (/v1/teamlist); the signature
+    # first, so a restart in between never serves the new list with the old signature (the PCs refuse it)
+    - name: Give acpc-api the seats and the signed list
       ansible.builtin.copy:
-        src: "{{ team_list }}/teams.json"
-        dest: /etc/acpc-api/teams.json
+        src: "{{ team_list }}/{{ item }}"
+        dest: "/etc/acpc-api/{{ item }}"
         mode: "0600"
+      loop: [teams.json.sig, teams.json]
 
     - name: Tell acpc-pcs what to expect
       ansible.builtin.copy:
@@ -164,21 +169,11 @@
         mode: "0600"
       loop: [teams.json, teams.json.sig]
 
-    - name: Install it (a new version purges this PC's backups; refused while a team is logged in)
-      ansible.builtin.command: /usr/local/sbin/acpc-teams install /run/acpc-teams-incoming/teams.json
-      register: contest_install
-      changed_when: true
-      failed_when: contest_install.rc not in [0, 2]
-
-    - name: Say when a team is logged in
-      ansible.builtin.debug:
-        msg: "{{ inventory_hostname }}: a team is logged in; log it out and run --tags pcs again (or -e force=1)"
-      when: contest_install.rc == 2 and not (force | default(false) | bool)
-
-    - name: Install it anyway (-e force=1)
+    # --force (decided 2026-12-09: passwords never change during a contest, so a new list comes between
+    # contest days): a team still logged in is logged out (its processes killed); the PC purges its backups
+    - name: Install it (a new version purges this PC's backups and logs a team out)
       ansible.builtin.command: /usr/local/sbin/acpc-teams install /run/acpc-teams-incoming/teams.json --force
       changed_when: true
-      when: contest_install.rc == 2 and (force | default(false) | bool)
 
 - name: Who has it
   hosts: control

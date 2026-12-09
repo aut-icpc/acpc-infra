@@ -51,10 +51,14 @@
 
 - name: Start with an empty team list (playbooks/contest-day.yml loads the real one)
   ansible.builtin.copy:
-    content: '{"version": "none", "teams": []}'
-    dest: /etc/acpc-api/teams.json
+    content: "{{ item.content }}"
+    dest: "/etc/acpc-api/{{ item.dest }}"
     mode: '0600'
     force: false
+  loop:
+    - {content: '{"version": "none", "teams": []}', dest: teams.json}
+    # its signature, served with it to the PCs (/v1/teamlist); empty: nothing served
+    - {content: '', dest: teams.json.sig}
 
 - name: Install the unit
   ansible.builtin.template:
