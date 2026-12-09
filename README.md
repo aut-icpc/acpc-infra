@@ -81,7 +81,26 @@ Small:
     contest PC reports each boot and each team login and logout to `acpc-api` on vm.acm5, port 8631;
     staff run `sudo acpc-pcs` there (`--ips` for SSH). Tested on the controller
     (`tests/test_acpc_api.py`).
-15. When all is done: `deployment_stage: contest`.
+15. **Metrics, graphs and alerts** (asked 2026-12-09, not designed or built): Prometheus, Alertmanager
+    and Grafana on vm.acm5 (images through the Docker Hub mirrors), dashboards and alert rules in this
+    repository. Sources, cheapest first:
+    - the five VMs: `node_exporter` (CPU, memory, disk, network; tiny), scraped every 15-30 s; cAdvisor or
+      Docker's own metrics for the containers;
+    - DOMjudge: to check whether 9.0.2 has a Prometheus endpoint of its own (not confirmed); else the queue,
+      submissions and judgehosts from its API; MariaDB's exporter;
+    - rest-server: its `--prometheus` flag (`/metrics`, user `metrics`; blobs read and written per repository); the XFS use per team from
+      `acpc-backup-admin status`; acpc-api: a `/metrics` of its own (PCs heard from, versions, silences);
+    - **the contest PCs, without a new listener on them:** the heartbeat (every 5 minutes, already sent)
+      carries a few more numbers (load, memory and swap in use, the data area's use, failed units, the
+      clock's offset) and acpc-api turns them into metrics. No exporter on the PCs: a listening port is
+      attack surface and the PCs' firewall only lets SSH in from vm.acm5. Cost: one more field set per
+      heartbeat (a few hundred bytes), no measurable load on a PC; 5-minute resolution only (a shorter
+      heartbeat for all PCs would be 70 requests a minute, still small).
+    - Alerts: a judgehost down, the judge queue growing, a PC silent or with its clock off, a team's backup
+      filesystem near full, the disks of the VMs, certificate expiry. **decide:** where alerts go (a
+      Grafana screen in the staff room; e-mail or a messenger need the internet, which the VMs reach only
+      through AUT's portal).
+16. When all is done: `deployment_stage: contest`.
 
 Notes for running it: AUT's portal keeps only two or three devices of one account online (the oldest is
 logged out), so log in only the VMs that download, two at a time (`./run --workflow aut-internet-login.yml`).
