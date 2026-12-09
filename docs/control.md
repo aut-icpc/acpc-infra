@@ -3,8 +3,8 @@
 Since 2026-12-08 (the contestant image's `TODO.md` items 2-5): restic's rest-server for the teams' backups,
 a CUPS queue that holds every print job for staff, and ACPC's API server for the PCs' records, all over
 HTTPS or IPP with vm.acm5's certificate from ACPC's CA (aut-icpc/acpc-pki `control.crt`:
-`backup.acpc.internal`, `api.acpc.internal` and the VM's address). **Written, not deployed yet.** The
-stand-in S3 server (SeaweedFS) and the PDF-only print queue it replaces are stopped by the first run.
+`backup.acpc.internal`, `api.acpc.internal` and the VM's address). **Deployed 2026-12-09**; the first
+run removed the stand-in S3 server (SeaweedFS) and the stand-in print queues.
 
 **SSH into the contest PCs** goes through this VM (decided 2026-12-06): the contestant image's firewall
 lets SSH in only from here, and root on the PCs takes only the `ansible-root` key from aut-icpc/acpc-pki.

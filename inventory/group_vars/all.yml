@@ -1,8 +1,14 @@
 # What these servers are for right now. "test": a first deployment so the contestant image can be
-# tested against real servers. DOMjudge is not stress-tested and S3 and printing are stand-ins
+# tested against real servers. DOMjudge is not stress-tested, vm.acm5 not load-tested
 # (README "Status"). Every playbook prints a warning while this is not "contest".
 deployment_stage: test
 deployment_stage_note: >-
   TEST DEPLOYMENT, NOT FINAL. DOMjudge runs but has not been load- or stress-tested, and no contest
-  checks have been done; S3 (SeaweedFS) and printing (CUPS to PDF) are stand-ins. Do not use for a
+  checks have been done; vm.acm5's backup server is not load-tested and its printer writes PDF files. Do not use for a
   contest. See README "Status".
+
+# ACPC's PKI (the private repository aut-icpc/acpc-pki: CA, the judge's and vm.acm5's certificates, keys
+# vault-encrypted with vault ID acpc-pki): check it out next to this repository, or point ACPC_PKI_DIR at it.
+acpc_pki_dir: "{{ lookup('env', 'ACPC_PKI_DIR') or (playbook_dir ~ '/../../acpc-pki') }}"
+# DOMjudge's server (also read by vm.acm5's print queue, which takes jobs only from it)
+domjudge_server_host: vm.acm1

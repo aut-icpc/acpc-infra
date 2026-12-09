@@ -13,16 +13,14 @@ domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image
 # MariaDB 10.11 LTS; digest resolved from Docker Hub on 2026-11-03.
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
 
-domjudge_server_host: vm.acm1
 domjudge_listen_address: "{{ hostvars[domjudge_server_host].ansible_host }}"
 domjudge_http_port: 80
 domjudge_base_url: "http://{{ hostvars[domjudge_server_host].ansible_host }}:{{ domjudge_http_port }}/"
 # HTTPS for the contest PCs and staff (docs/domjudge.md, "HTTPS"): a TLS proxy on port 443 in front of the
 # DOMserver, with a certificate from ACPC's CA. The CA and the certificates live in the private repository
 # aut-icpc/acpc-pki, the keys vault-encrypted with the PKI's own vault password (vault ID acpc-pki:
-# --vault-id acpc-pki@FILE); check it out next to this repository, or point ACPC_PKI_DIR at it.
+# --vault-id acpc-pki@FILE); acpc_pki_dir is in all.yml.
 domjudge_tls_enabled: true
-acpc_pki_dir: "{{ lookup('env', 'ACPC_PKI_DIR') or (playbook_dir ~ '/../../acpc-pki') }}"
 domjudge_tls_cert_file: "{{ acpc_pki_dir }}/judge.crt"
 domjudge_tls_key_file: "{{ acpc_pki_dir }}/judge.key.vault"
 domjudge_tls_ca_file: "{{ acpc_pki_dir }}/ca.crt"

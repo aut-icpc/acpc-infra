@@ -56,12 +56,14 @@
   changed_when: false
   when: not ansible_check_mode
 
-- name: Remove the stand-in PDF queue of role print_dummy
-  ansible.builtin.command: lpadmin -x acpc-dummy
+# acpc-dummy: role print_dummy's stand-in; PDF: the queue printer-driver-cups-pdf's install makes by itself
+- name: Remove every queue but ours
+  ansible.builtin.command: lpadmin -x {{ item }}
+  loop: [acpc-dummy, PDF]
   register: printing_old
   changed_when: printing_old.rc == 0
   failed_when: false
-  when: not ansible_check_mode
+  when: not ansible_check_mode and item != print_queue
 
 - name: Allow IPP from the DOMjudge server through UFW when it is active
   ansible.builtin.command: "ufw allow from {{ print_allow_from }} to any port 631 proto tcp"
