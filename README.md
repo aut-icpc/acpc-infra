@@ -49,12 +49,16 @@ vm.acm5 (docs/control.md; deployed 2026-12-09, the stand-in S3 server removed):
    `control` certificate, made 2026-12-08). Tested: restic against a full server (the image's
    `tests/restic-full-test.sh`), and the image's backups, restores, token logins and records against
    rest-server and acpc-api in containers (the image's TODO.md). Deployed
-   2026-12-09. To do: a load test.
+   2026-12-09; load-tested the same day (the image's `tests/rest-load-test.sh`: 70 teams every 2 minutes, 350
+   backups, none failed, 1-2 s each; all 70 at once, 15-28 s each).
 7. Printing: **written 2026-12-08** (role `printing`, DOMjudge's `print_command` `acpc-print`, docs/control.md
    "Printing"): held CUPS queue on vm.acm5 (deployed 2026-12-09), page limits per team. To do: DOMjudge's side with
    its next deployment (the domserver container gets a bind mount), try a job end to end, the real printer's URI.
 7b. **A contest day:** `playbooks/contest-day.yml` (docs/control.md): backup server, DOMjudge import, the
    signed list to every PC, in that order.
+   The servers part tested 2026-12-09 (five lists loaded); the push to PCs needs PCs vm.acm5 can reach (a lab
+   round). A PC that misses the push fetches the list from acpc-api (the image's TODO 2b), and a team still
+   logged in is logged out (decided 2026-12-09).
 
 Robustness:
 

@@ -23,19 +23,26 @@
   gather_facts: false
   tags: [always]
   tasks:
+    # team_list as given, relative to the directory ansible-playbook runs in (file lookups and copies
+    # would otherwise look next to the playbook)
+    - name: Where the list is
+      ansible.builtin.set_fact:
+        contest_dir: "{{ team_list if team_list is abs else (lookup('ansible.builtin.env', 'PWD') ~ '/' ~ team_list) | ansible.builtin.normpath }}"
+      when: team_list is defined
+
     - name: Require team_list
       ansible.builtin.assert:
         that:
           - team_list is defined
-          - (team_list ~ '/teams.json') is file
-          - (team_list ~ '/teams.json.sig') is file
-          - (team_list ~ '/server-tokens.tsv') is file
+          - (contest_dir ~ '/teams.json') is file
+          - (contest_dir ~ '/teams.json.sig') is file
+          - (contest_dir ~ '/server-tokens.tsv') is file
         fail_msg: "-e team_list=DIR: the image's live/team-list.py output, signed (teams.json.sig)"
         quiet: true
 
     - name: Read its version
       ansible.builtin.set_fact:
-        contest_list: "{{ lookup('ansible.builtin.file', team_list ~ '/teams.json') | from_json }}"
+        contest_list: "{{ lookup('ansible.builtin.file', contest_dir ~ '/teams.json') | from_json }}"
 
     - name: Say which
       ansible.builtin.debug:
@@ -58,7 +65,7 @@
 
     - name: Copy the list and the tokens
       ansible.builtin.copy:
-        src: "{{ team_list }}/{{ item }}"
+        src: "{{ hostvars['localhost'].contest_dir }}/{{ item }}"
         dest: "/run/acpc-teamlist/{{ item }}"
         mode: "0600"
       loop: [teams.json, server-tokens.tsv]
@@ -77,7 +84,7 @@
     # first, so a restart in between never serves the new list with the old signature (the PCs refuse it)
     - name: Give acpc-api the seats and the signed list
       ansible.builtin.copy:
-        src: "{{ team_list }}/{{ item }}"
+        src: "{{ hostvars['localhost'].contest_dir }}/{{ item }}"
         dest: "/etc/acpc-api/{{ item }}"
         mode: "0600"
       loop: [teams.json.sig, teams.json]
@@ -116,7 +123,7 @@
         body_format: form-multipart
         body:
           json:
-            content: "{{ lookup('ansible.builtin.file', team_list ~ '/domjudge-' ~ item ~ '.json') }}"
+            content: "{{ lookup('ansible.builtin.file', hostvars['localhost'].contest_dir ~ '/domjudge-' ~ item ~ '.json') }}"
             filename: "{{ item }}.json"
             mime_type: application/json
         status_code: 200
@@ -164,7 +171,7 @@
 
     - name: Copy it with its signature
       ansible.builtin.copy:
-        src: "{{ team_list }}/{{ item }}"
+        src: "{{ hostvars['localhost'].contest_dir }}/{{ item }}"
         dest: "/run/acpc-teams-incoming/{{ item }}"
         mode: "0600"
       loop: [teams.json, teams.json.sig]
