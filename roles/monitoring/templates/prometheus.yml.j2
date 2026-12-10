@@ -1,0 +1,31 @@
+# Managed by Ansible (role monitoring; docs/monitoring.md).
+global:
+  scrape_interval: {{ monitoring_scrape_interval }}
+  evaluation_interval: {{ monitoring_scrape_interval }}
+rule_files: [/etc/prometheus/rules.yml]
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{targets: ["127.0.0.1:9090"]}]
+  # every VM: CPU, memory, disks, network, clock, systemd units; vm.acm5 also the textfile metrics
+  - job_name: node
+    static_configs:
+{% for host in groups['acm'] %}
+      - targets: ["{{ hostvars[host].ansible_host }}:9100"]
+        labels: {vm: "{{ host }}"}
+{% endfor %}
+  # DOMjudge's own metrics (queued and judged submissions, teams logged in), read-only account "metrics"
+  - job_name: domjudge
+    scheme: https
+    metrics_path: /prometheus/metrics
+    basic_auth: {username: metrics, password_file: /etc/prometheus/domjudge_metrics_password}
+    tls_config: {ca_file: /etc/prometheus/ca.crt}
+    static_configs:
+      - targets: ["{{ hostvars[domjudge_server_host].ansible_host }}:443"]
+        labels: {vm: "{{ domjudge_server_host }}"}
+  # acpc-api: the contest PCs (heard, silent, versions, clocks) and the print queue; only from this VM
+  - job_name: acpc_api
+    scheme: https
+    tls_config: {ca_file: /etc/prometheus/ca.crt}
+    static_configs:
+      - targets: ["{{ ansible_host }}:{{ acpc_api_port | default(8631) }}"]
+        labels: {vm: "{{ inventory_hostname }}"}

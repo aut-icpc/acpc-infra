@@ -10,6 +10,7 @@
   GET  /print           the print person's job list       user icpcadmin, icpcadmin's password
   GET  /print/N.pdf     job N as a PDF                    the same
   POST /print/N/done    job N printed                     the same
+  GET  /metrics         Prometheus metrics                only from this VM itself (docs/monitoring.md)
 
 The replies to boots and heartbeats name the team list's version ("teams_version"): a PC with an older one
 fetches it from /v1/teamlist and installs it (the image's acpc-record and acpc-teams, which check the
@@ -250,7 +251,45 @@ every 10 seconds.</p><h2>To print: {len(new)}</h2>
 </body></html>"""
 
 
-def make_handler(auth, teams, store, teamlist=None, prints=None):
+def metrics(store, prints, silent_after=720):
+    """Prometheus text: the PCs of the last hour (every record has an Idempotency-Key, so store.seen holds
+    them all) and the print queue"""
+    now = time.time()
+    with store.lock:
+        recs = list(store.seen.values())
+    last = {}
+    for r in recs:
+        m = r.get("machine")
+        if m and r.get("kind") in ("boot", "heartbeat") and r["t"] >= last.get(m, {}).get("t", 0):
+            last[m] = r
+    heard = [r for r in last.values() if r["t"] > now - silent_after]
+    out = ["# HELP acpc_pcs Contest PCs of the last hour: heard within 12 minutes, or silent since.",
+           "# TYPE acpc_pcs gauge",
+           f'acpc_pcs{{state="heard"}} {len(heard)}', f'acpc_pcs{{state="silent"}} {len(last) - len(heard)}',
+           "# HELP acpc_pcs_unsynced Heard PCs whose clock is not synchronised.", "# TYPE acpc_pcs_unsynced gauge",
+           f"acpc_pcs_unsynced {sum(1 for r in heard if not (r.get('clock') or {}).get('synced'))}"]
+    for name, key in (("acpc_pcs_by_image", "version"), ("acpc_pcs_by_teams", "teams_version")):
+        out += [f"# HELP {name} Heard PCs by their {key}.", f"# TYPE {name} gauge"]
+        counts = {}
+        for r in heard:
+            v = str(r.get(key, "?")).replace("\\", "").replace('"', "")
+            counts[v] = counts.get(v, 0) + 1
+        out += [f'{name}{{{key}="{v}"}} {n}' for v, n in sorted(counts.items())]
+    if prints is not None:
+        with prints.lock:
+            jobs = list(prints.jobs.values())
+        pending = [j for j in jobs if not j["done"]]
+        out += ["# HELP acpc_print_jobs_pending Print jobs not yet marked done.", "# TYPE acpc_print_jobs_pending gauge",
+                f"acpc_print_jobs_pending {len(pending)}",
+                "# HELP acpc_print_oldest_pending_seconds Age of the oldest job not yet done (0: none).",
+                "# TYPE acpc_print_oldest_pending_seconds gauge",
+                f"acpc_print_oldest_pending_seconds {round(now - min(j['t'] for j in pending)) if pending else 0}",
+                "# HELP acpc_print_pages_total Pages of every job kept.", "# TYPE acpc_print_pages_total counter",
+                f"acpc_print_pages_total {sum(j['pages'] for j in jobs)}"]
+    return "\n".join(out) + "\n"
+
+
+def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()):
     """teamlist: {"version", "list", "sig"} (base64 of the files) or None (none loaded, or unsigned)"""
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "acpc-api/2"
@@ -359,6 +398,10 @@ def make_handler(auth, teams, store, teamlist=None, prints=None):
             path = self.path.split("?")[0]
             if path == "/v1/health":
                 return self.send(200, {"ok": True})
+            if path == "/metrics":
+                if self.client_address[0] not in metrics_from:
+                    return self.err(403, "forbidden", "Metrics are for this VM only.")
+                return self.raw(200, "text/plain; version=0.0.4", metrics(store, prints).encode())
             if path in ("/print", "/print/"):
                 if self.staff():
                     self.raw(200, "text/html; charset=utf-8", print_page(prints).encode())
@@ -510,7 +553,7 @@ def main():
                                           make_handler(Auth(cfg["pc_key_hash"], a.htpasswd,
                                                             {PRINT_USER: cfg.get("print_key_hash"),
                                                              STAFF_USER: cfg.get("print_staff_hash")}),
-                                                       teams, store, teamlist, prints))
+                                                       teams, store, teamlist, prints, {"127.0.0.1", host}))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(a.cert, a.key)

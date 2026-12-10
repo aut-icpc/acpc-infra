@@ -225,6 +225,7 @@ STAFF_PW = "staff-pass-123"
 
 class PrintTests(unittest.TestCase):
     """printing (decided 2026-12-10): DOMjudge's acpc-print posts jobs, the print person's page lists them"""
+    METRICS_FROM = ()
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
@@ -236,7 +237,8 @@ class PrintTests(unittest.TestCase):
         self.prints = api.PrintStore(os.path.join(self.dir, "print"), 100, 86400)
         store = api.Store(os.path.join(self.dir, "records.jsonl"))
         self.srv = api.http.server.ThreadingHTTPServer(("127.0.0.1", 0),
-                                                       api.make_handler(auth, TEAMS, store, None, self.prints))
+                                                       api.make_handler(auth, TEAMS, store, None, self.prints,
+                                                                        self.METRICS_FROM))
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
 
@@ -337,3 +339,31 @@ class PrintCommandTests(unittest.TestCase):
             self.assertEqual(mod.main([src, "a.cpp", "cpp", "team01", "Team One", ""]), 1)
         finally:
             shutil.rmtree(d)
+
+
+class MetricsTests(PrintTests):
+    METRICS_FROM = {"127.0.0.1"}
+
+    def test_metrics_from_this_vm_only(self):
+        self.job("int main() {}\n")
+        code, body, _ = self.req("GET", "/metrics")
+        self.assertEqual(code, 200)
+        text = body.decode()
+        self.assertIn('acpc_pcs{state="heard"} 0', text)
+        self.assertIn("acpc_print_jobs_pending 1", text)
+        self.assertIn("acpc_print_pages_total 1", text)
+        self.srv.RequestHandlerClass = api.make_handler(api.Auth("$2b$x", "/nonexistent"), TEAMS,
+                                                        api.Store(os.path.join(self.dir, "r2.jsonl")), None, self.prints, {"10.9.9.9"})
+        self.assertEqual(self.req("GET", "/metrics")[0], 403)    # from anywhere else
+
+    def test_metrics_count_pcs(self):
+        store = api.Store(os.path.join(self.dir, "r3.jsonl"))
+        old = {"machine": "aaaaaaaaaaaa", "kind": "heartbeat", "version": "v1", "teams_version": "t1", "clock": {"synced": True}}
+        store.add("acpc-pc", "k1", dict(old))
+        store.add("acpc-pc", "k2", dict(old, machine="bbbbbbbbbbbb", version="v2", clock={"synced": False}))
+        store.seen["acpc-pc", "k1"]["t"] -= 1000             # silent for 16 minutes
+        text = api.metrics(store, None)
+        self.assertIn('acpc_pcs{state="heard"} 1', text)
+        self.assertIn('acpc_pcs{state="silent"} 1', text)
+        self.assertIn("acpc_pcs_unsynced 1", text)
+        self.assertIn('acpc_pcs_by_image{version="v2"} 1', text)

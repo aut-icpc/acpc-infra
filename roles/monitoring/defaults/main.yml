@@ -1,0 +1,22 @@
+# Monitoring on the control VM (docs/monitoring.md): Prometheus (collects, keeps 30 days, evaluates the alert
+# rules) and Grafana (dashboards, the rules' state), in Docker, on the host's network. Prometheus listens on
+# 127.0.0.1 only; Grafana over HTTPS (vm.acm5's certificate from ACPC's CA) behind a login.
+monitoring_directory: /opt/acpc-monitoring
+monitoring_project_name: acpc-monitoring
+# Digests resolved from Docker Hub on 2026-12-10 (pulled through the mirrors of role docker_compose)
+monitoring_prometheus_image: "prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06"
+monitoring_grafana_image: "grafana/grafana-oss:13.0.2@sha256:5dad0df181cb644a14e13617b913b261a54f7d4fd4510721dba420929f35bea2"
+monitoring_retention: 30d
+monitoring_scrape_interval: 15s
+monitoring_grafana_port: 3000
+monitoring_grafana_address: "{{ ansible_host }}"
+# Who may open Grafana (UFW, when active): staff's networks; empty: nobody is added.
+monitoring_grafana_allow_from: []
+# Secrets in aut-icpc/acpc-pki (vault ID acpc-pki): Grafana's admin password, and the password of DOMjudge's
+# read-only metrics account (role domjudge creates the account with it). docs/monitoring.md says how to make them.
+monitoring_grafana_admin_password_file: "{{ acpc_pki_dir }}/grafana-admin.vault"
+monitoring_domjudge_metrics_password_file: "{{ acpc_pki_dir }}/domjudge-metrics.vault"
+monitoring_ca_file: "{{ acpc_pki_dir }}/ca.crt"
+# The textfile metrics this VM writes for node_exporter every 5 minutes: each team's backup filesystem, and
+# when the judge's and this VM's certificates expire.
+monitoring_textfile_dir: /var/lib/prometheus/node-exporter

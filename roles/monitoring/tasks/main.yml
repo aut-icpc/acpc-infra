@@ -1,0 +1,196 @@
+# Prometheus and Grafana on the control VM (docs/monitoring.md). Needs role docker_compose first (playbook
+# monitoring.yml), role node_exporter on every VM, and two secrets in acpc-pki (vault ID acpc-pki).
+- name: Look for the secrets
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [ "{{ monitoring_grafana_admin_password_file }}", "{{ monitoring_domjudge_metrics_password_file }}" ]
+  delegate_to: localhost
+  become: false
+  register: monitoring_secret_files
+
+- name: Require them
+  ansible.builtin.assert:
+    that: monitoring_secret_files.results | map(attribute='stat.exists') | min
+    fail_msg: "Make {{ monitoring_grafana_admin_password_file }} and {{ monitoring_domjudge_metrics_password_file }} first (docs/monitoring.md)."
+    quiet: true
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ monitoring_directory }}/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode | default('0755') }}"
+  loop:
+    - {path: ''}
+    - {path: prometheus}
+    - {path: grafana}
+    - {path: grafana/provisioning}
+    - {path: grafana/provisioning/datasources}
+    - {path: grafana/provisioning/dashboards}
+    - {path: grafana/dashboards}
+    - {path: grafana/tls, owner: '472', group: '472', mode: '0700'}
+
+- name: Create the textfile script's settings directory
+  ansible.builtin.file:
+    path: /etc/acpc-monitoring
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install Prometheus's configuration
+  ansible.builtin.template:
+    src: prometheus.yml.j2
+    dest: "{{ monitoring_directory }}/prometheus/prometheus.yml"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Reload Prometheus
+
+# copied, not templated: the rules hold Prometheus's own {{ $labels }}
+- name: Install the alert rules
+  ansible.builtin.copy:
+    src: rules.yml
+    dest: "{{ monitoring_directory }}/prometheus/rules.yml"
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Reload Prometheus
+
+- name: Give Prometheus ACPC's CA and DOMjudge's metrics password
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ monitoring_directory }}/prometheus/{{ item.dest }}"
+    owner: '65534'
+    group: '65534'
+    mode: '0400'
+  loop:
+    - {dest: ca.crt, content: "{{ lookup('ansible.builtin.file', monitoring_ca_file) }}\n"}
+    - {dest: domjudge_metrics_password, content: "{{ lookup('ansible.builtin.unvault', monitoring_domjudge_metrics_password_file) | trim }}"}
+  no_log: true
+  notify: Reload Prometheus
+
+- name: Install Grafana's data source, dashboard provider and dashboard
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ monitoring_directory }}/grafana/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {src: provisioning/datasources/prometheus.yml, dest: provisioning/datasources/prometheus.yml}
+    - {src: provisioning/dashboards/acpc.yml, dest: provisioning/dashboards/acpc.yml}
+    - {src: dashboards/acpc-overview.json, dest: dashboards/acpc-overview.json}
+
+# vm.acm5's certificate (role backup_server installs it for rest-server and acpc-api)
+- name: Give Grafana the certificate, its key and the admin password
+  ansible.builtin.copy:
+    src: "{{ item.src | default(omit) }}"
+    content: "{{ item.content | default(omit) }}"
+    remote_src: "{{ item.src is defined }}"
+    dest: "{{ monitoring_directory }}/grafana/tls/{{ item.dest }}"
+    owner: '472'
+    group: '472'
+    mode: '0400'
+  loop:
+    - {src: /etc/acpc-backup/server.crt, dest: server.crt}
+    - {src: /etc/acpc-backup/server.key, dest: server.key}
+    - {content: "{{ lookup('ansible.builtin.unvault', monitoring_grafana_admin_password_file) | trim }}", dest: admin_password}
+  no_log: true
+  register: monitoring_grafana_files
+
+- name: Install the Compose project
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ monitoring_directory }}/compose.yml"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Install the textfile metrics (team backups, certificates) and their timer
+  block:
+    - name: Install the script and the CA it checks against
+      ansible.builtin.copy:
+        src: "{{ item.src | default(omit) }}"
+        content: "{{ item.content | default(omit) }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: acpc-monitor-textfile, dest: /usr/local/sbin/acpc-monitor-textfile, mode: '0755'}
+        - {content: "{{ lookup('ansible.builtin.file', monitoring_ca_file) }}\n", dest: /etc/acpc-monitoring/ca.crt, mode: '0644'}
+      register: monitoring_textfile_files
+    - name: Install the service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - name: acpc-monitor-textfile.service
+          content: |
+            # Managed by Ansible (role monitoring; docs/monitoring.md).
+            [Unit]
+            Description=ACPC metrics for node_exporter: team backups, certificate expiry
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/acpc-monitor-textfile {{ monitoring_textfile_dir }} judge={{ hostvars[domjudge_server_host].ansible_host }}:443 control={{ ansible_host }}:{{ acpc_api_port | default(8631) }}
+        - name: acpc-monitor-textfile.timer
+          content: |
+            # Managed by Ansible (role monitoring).
+            [Unit]
+            Description=ACPC metrics for node_exporter every 5 minutes
+            [Timer]
+            OnBootSec=1min
+            OnUnitActiveSec=5min
+            [Install]
+            WantedBy=timers.target
+    - name: Start the timer
+      ansible.builtin.systemd_service:
+        name: acpc-monitor-textfile.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: not ansible_check_mode
+
+- name: Start Prometheus and Grafana
+  when: not ansible_check_mode
+  block:
+    - name: Validate the Compose configuration
+      ansible.builtin.command: docker compose --project-name {{ monitoring_project_name }} config --quiet
+      args:
+        chdir: "{{ monitoring_directory }}"
+      changed_when: false
+
+    - name: Start them and wait for health
+      ansible.builtin.command:
+        cmd: docker compose --project-name {{ monitoring_project_name }} --progress plain up --detach --wait --wait-timeout 300 --pull missing
+        chdir: "{{ monitoring_directory }}"
+      register: monitoring_up
+      changed_when: (monitoring_up.stdout ~ monitoring_up.stderr) is search('Creat|Start|Recreat')
+
+    - name: Restart Grafana for a new certificate or password
+      ansible.builtin.command:
+        cmd: docker compose --project-name {{ monitoring_project_name }} restart grafana
+        chdir: "{{ monitoring_directory }}"
+      when: monitoring_grafana_files.changed and not monitoring_up.changed
+
+    - name: Flush the handlers
+      ansible.builtin.meta: flush_handlers
+
+    - name: Check that Prometheus's configuration and rules loaded
+      ansible.builtin.command:
+        cmd: docker compose --project-name {{ monitoring_project_name }} exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+        chdir: "{{ monitoring_directory }}"
+      changed_when: false
+
+- name: Allow staff to Grafana through UFW when UFW is active
+  ansible.builtin.command: "ufw allow from {{ item }} to any port {{ monitoring_grafana_port }} proto tcp"
+  loop: "{{ monitoring_grafana_allow_from }}"
+  register: monitoring_ufw
+  changed_when: "'Rule added' in monitoring_ufw.stdout"
+  failed_when: false
+  when: not ansible_check_mode

@@ -255,6 +255,25 @@
       no_log: true
       when: domjudge_component == 'server' and domjudge_admin_password_file is file
 
+    - name: Make or update the read-only metrics account for Prometheus
+      ansible.builtin.uri:
+        url: "{{ domjudge_base_url }}api/v4/users/metrics"
+        method: PUT
+        url_username: admin
+        url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          id: metrics
+          username: metrics
+          name: Prometheus (monitoring)
+          password: "{{ lookup('ansible.builtin.unvault', domjudge_metrics_password_file) | trim }}"
+          enabled: true
+          roles: [api_reader]
+        status_code: [200, 201]
+      no_log: true
+      when: domjudge_component == 'server' and domjudge_admin_password_file is file and domjudge_metrics_password_file is file
+
     - name: Collect deployed compiler and compile-script versions
       ansible.builtin.command:
         argv: ['{{ domjudge_directory }}/versions.sh', '{{ domjudge_project_name }}', '{{ domjudge_component }}']

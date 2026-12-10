@@ -31,6 +31,9 @@ domjudge_print_dir: /opt/acpc-print
 domjudge_print_url: "https://{{ hostvars[groups['control'][0]].ansible_host }}:8631/v1/print"
 domjudge_print_key_file: "{{ acpc_pki_dir }}/print-key.vault"
 domjudge_auth_methods: [xheaders]
+# Monitoring (docs/monitoring.md): a read-only API account "metrics" (role api_reader) for Prometheus on the
+# control VM, with the password in acpc-pki (vault ID acpc-pki). Without the file no account is made.
+domjudge_metrics_password_file: "{{ acpc_pki_dir }}/domjudge-metrics.vault"
 
 # Registry login before pulling, for private images (GHCR packages start private). Give a username
 # and a token that can read packages from an Ansible Vault file, never in Git. Empty: no login.

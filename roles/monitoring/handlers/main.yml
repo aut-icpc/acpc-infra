@@ -1,0 +1,11 @@
+- name: Reload Prometheus
+  ansible.builtin.command:
+    cmd: docker compose --project-name {{ monitoring_project_name }} kill -s SIGHUP prometheus
+    chdir: "{{ monitoring_directory }}"
+  when: not ansible_check_mode
+
+- name: Restart Grafana
+  ansible.builtin.command:
+    cmd: docker compose --project-name {{ monitoring_project_name }} restart grafana
+    chdir: "{{ monitoring_directory }}"
+  when: not ansible_check_mode

@@ -1,0 +1,50 @@
+#!/usr/bin/python3
+"""acpc-monitor-textfile DIR: writes DIR/acpc.prom for node_exporter's textfile collector (role monitoring,
+docs/monitoring.md), every 5 minutes from a systemd timer:
+  acpc_backup_team_used_bytes / _size_bytes{team}    each team's backup filesystem (role backup_server)
+  acpc_cert_expiry_timestamp_seconds{endpoint}       when the judge's and this VM's certificates expire
+Arguments after DIR: NAME=HOST:PORT endpoints, checked against /etc/acpc-monitoring/ca.crt."""
+import os, socket, ssl, sys, time
+
+DATA = "/srv/acpc-backup/data"
+CA = "/etc/acpc-monitoring/ca.crt"
+
+
+def main(out_dir, endpoints):
+    lines = ["# HELP acpc_backup_team_used_bytes Bytes used in a team's backup filesystem.",
+             "# TYPE acpc_backup_team_used_bytes gauge",
+             "# HELP acpc_backup_team_size_bytes Size of a team's backup filesystem.",
+             "# TYPE acpc_backup_team_size_bytes gauge"]
+    try:
+        teams = sorted(os.listdir(DATA))
+    except OSError:
+        teams = []
+    for team in teams:
+        path = os.path.join(DATA, team)
+        if not os.path.ismount(path):
+            continue
+        st = os.statvfs(path)
+        size, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+        lines += [f'acpc_backup_team_used_bytes{{team="{team}"}} {size - free}',
+                  f'acpc_backup_team_size_bytes{{team="{team}"}} {size}']
+    lines += ["# HELP acpc_cert_expiry_timestamp_seconds When the certificate an endpoint serves expires.",
+              "# TYPE acpc_cert_expiry_timestamp_seconds gauge"]
+    ctx = ssl.create_default_context(cafile=CA)
+    for spec in endpoints:
+        name, _, hostport = spec.partition("=")
+        host, _, port = hostport.rpartition(":")
+        try:
+            with socket.create_connection((host, int(port)), timeout=10) as s:
+                with ctx.wrap_socket(s, server_hostname=host) as t:
+                    end = ssl.cert_time_to_seconds(t.getpeercert()["notAfter"])
+            lines.append(f'acpc_cert_expiry_timestamp_seconds{{endpoint="{name}"}} {end}')
+        except (OSError, ssl.SSLError, KeyError, ValueError) as e:
+            print(f"{name}: {e}", file=sys.stderr)
+    tmp = os.path.join(out_dir, "acpc.prom.new")
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, os.path.join(out_dir, "acpc.prom"))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2:])

@@ -1,0 +1,8 @@
+# Prometheus's node_exporter on every VM (docs/monitoring.md): CPU, memory, disks, network, the clock, systemd
+# units. Ubuntu's own package (official source; 1.7 on 24.04). Listens on the VM's address; only the monitoring
+# VM (vm.acm5's Prometheus) is let in, when UFW is active.
+node_exporter_port: 9100
+node_exporter_listen_address: "{{ ansible_host }}"
+node_exporter_allow_from: "{{ hostvars[groups['control'][0]].ansible_host }}"
+# Files *.prom here are exported too (vm.acm5 writes the teams' backup use and certificate expiry there).
+node_exporter_textfile_dir: /var/lib/prometheus/node-exporter

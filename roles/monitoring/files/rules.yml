@@ -1,0 +1,70 @@
+# ACPC's alert rules (docs/monitoring.md). Shown in Grafana's alert list and Prometheus's /alerts; where alerts
+# are sent is not decided (README item 15). Thresholds come from docs/capacity.md where they can.
+groups:
+  - name: acpc
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.job }} on {{ $labels.vm }} does not answer"}
+      - alert: JudgingStalled
+        expr: sum(domjudge_submissions_queued) > 0 and sum(domjudge_submissions_judging) == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Submissions are queued but nothing is judging: are the judgehosts up?"}
+      - alert: JudgeQueueLong
+        # docs/capacity.md: the rush SLO is a queue wait p95 <= 30 s; at ~10-20 s a judging, a queue longer
+        # than the daemons can clear in 30 s breaks it
+        expr: sum(domjudge_submissions_queued) > 12
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} submissions waiting for a judgehost (SLO: wait p95 <= 30 s)"}
+      - alert: JudgeQueueBreach
+        expr: sum(domjudge_submissions_queued) > 30
+        for: 1m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $value }} submissions waiting: verdicts take minutes (docs/capacity.md, R9 runbook)"}
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|vfat"} / node_filesystem_size_bytes < 0.10
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.vm }} {{ $labels.mountpoint }}: under 10% free"}
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.vm }}: under 10% of its memory available"}
+      - alert: ClockNotSynchronised
+        expr: node_timex_sync_status == 0 or abs(node_timex_offset_seconds) > 0.5
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.vm }}: clock not synchronised or off by more than 0.5 s"}
+      - alert: UnitFailed
+        expr: node_systemd_unit_state{state="failed"} == 1
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.vm }}: {{ $labels.name }} failed"}
+      - alert: TeamBackupNearlyFull
+        expr: acpc_backup_team_used_bytes / acpc_backup_team_size_bytes > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.team }}'s backup filesystem is over 90% full"}
+      - alert: ContestPCsSilent
+        expr: acpc_pcs{state="silent"} > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} contest PC(s) silent for over 12 minutes (sudo acpc-pcs on vm.acm5)"}
+      - alert: ContestPCClocks
+        expr: acpc_pcs_unsynced > 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $value }} contest PC(s) with an unsynchronised clock"}
+      - alert: PrintJobWaiting
+        expr: acpc_print_oldest_pending_seconds > 600
+        labels: {severity: warning}
+        annotations: {summary: "A print job has waited over 10 minutes (https://vm.acm5:8631/print)"}
+      - alert: CertificateExpiring
+        expr: acpc_cert_expiry_timestamp_seconds - time() < 30 * 86400
+        labels: {severity: warning}
+        annotations: {summary: "The {{ $labels.endpoint }} certificate expires within 30 days (acpc-pki pki.sh check)"}

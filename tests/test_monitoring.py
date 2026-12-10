@@ -1,0 +1,57 @@
+"""Role monitoring (docs/monitoring.md): Prometheus's configuration renders for the five VMs, the alert rules and
+the dashboard parse and use only metrics something exports, and the compose file renders."""
+import json, re, unittest
+from pathlib import Path
+import jinja2, yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+HOSTS = {f"vm.acm{i}": {"ansible_host": f"198.18.130.1{i}"} for i in range(1, 6)}
+
+
+def render(name, **extra):
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    env.filters["to_json"] = json.dumps
+    values = yaml.safe_load((ROOT / "roles/monitoring/defaults/main.yml").read_text())
+    values.update(groups={"acm": list(HOSTS), "control": ["vm.acm5"]}, hostvars=HOSTS, ansible_host="198.18.130.15",
+                  inventory_hostname="vm.acm5", domjudge_server_host="vm.acm1", acpc_pki_dir="/x", **extra)
+    for _ in range(2):
+        values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
+    return env.from_string((ROOT / "roles/monitoring/templates" / name).read_text()).render(values)
+
+
+class MonitoringTests(unittest.TestCase):
+    def test_prometheus_targets(self):
+        cfg = yaml.safe_load(render("prometheus.yml.j2"))
+        jobs = {j["job_name"]: j for j in cfg["scrape_configs"]}
+        self.assertEqual(set(jobs), {"prometheus", "node", "domjudge", "acpc_api"})
+        self.assertEqual([s["targets"][0] for s in jobs["node"]["static_configs"]],
+                         [f"198.18.130.1{i}:9100" for i in range(1, 6)])
+        self.assertEqual(jobs["domjudge"]["static_configs"][0]["targets"], ["198.18.130.11:443"])
+        self.assertEqual(jobs["domjudge"]["metrics_path"], "/prometheus/metrics")
+        self.assertEqual(jobs["acpc_api"]["static_configs"][0]["targets"], ["198.18.130.15:8631"])
+
+    def test_compose(self):
+        c = yaml.safe_load(render("compose.yml.j2"))
+        self.assertEqual(set(c["services"]), {"prometheus", "grafana"})
+        for s in c["services"].values():
+            self.assertEqual(s["network_mode"], "host")
+            self.assertIn("@sha256:", s["image"])
+            self.assertNotIn("ports", s)
+        self.assertIn("--web.listen-address=127.0.0.1:9090", c["services"]["prometheus"]["command"])
+        self.assertEqual(c["services"]["grafana"]["environment"]["GF_AUTH_ANONYMOUS_ENABLED"], "false")
+
+    def test_rules_and_dashboard_use_exported_metrics(self):
+        exported = (ROOT / "roles/acpc_api/files/acpc-api").read_text() + \
+                   (ROOT / "roles/monitoring/files/acpc-monitor-textfile").read_text()
+        rules = yaml.safe_load((ROOT / "roles/monitoring/files/rules.yml").read_text())
+        exprs = [r["expr"] for g in rules["groups"] for r in g["rules"]]
+        dash = json.loads((ROOT / "roles/monitoring/files/dashboards/acpc-overview.json").read_text())
+        exprs += [t["expr"] for p in dash["panels"] for t in p.get("targets", [])]
+        for name in set(re.findall(r"\bacpc_[a-z_]+", " ".join(exprs))):
+            self.assertIn(name, exported, f"{name} is not exported by acpc-api or the textfile script")
+        self.assertTrue(all(r.get("labels", {}).get("severity") in ("warning", "critical")
+                            for g in rules["groups"] for r in g["rules"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

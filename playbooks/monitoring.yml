@@ -1,0 +1,35 @@
+# Monitoring (docs/monitoring.md): node_exporter on every VM, Prometheus and Grafana on the control VM.
+#   .venv/bin/ansible-playbook playbooks/monitoring.yml --ask-become-pass --vault-id acpc-pki@prompt
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
+- name: node_exporter on every VM
+  hosts: acm
+  gather_facts: false
+  become: true
+  tags: [node]
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+      tags: [always]
+    - name: Gather server facts
+      ansible.builtin.setup:
+      tags: [always]
+  roles:
+    - role: node_exporter
+
+- name: Prometheus and Grafana on the control VM
+  hosts: control
+  gather_facts: false
+  become: true
+  tags: [monitoring]
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+      tags: [always]
+    - name: Gather server facts
+      ansible.builtin.setup:
+      tags: [always]
+  roles:
+    - role: docker_compose
+    - role: monitoring
