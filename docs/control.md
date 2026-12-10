@@ -75,7 +75,7 @@ prune their teams' repositories.
 * To test first: `tests/restic-full-test.sh` in the image's repository (restic against a full server, in
   podman). Then a load test (every team backing up every 2 minutes).
 
-## Printing: a job list for the print person (role `acpc_api`)
+## Printing: a job list for the print person (role `acpc_api`; deployed 2026-12-10)
 
 The printer is on no network (it has wifi, but is not on the university's), so no server can send it
 anything: **a person prints by hand** from a PC on the network that the printer is attached to (decided

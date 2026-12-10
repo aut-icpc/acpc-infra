@@ -1,0 +1,12 @@
+# Log the VMs out of AUT's portal as soon as their downloads are done (README, "Notes for running it"): the
+# portal keeps only about three devices of one account online, the account owner's own among them.
+- name: Log this VM out of the portal
+  ansible.builtin.script:
+    cmd: "{{ playbook_dir }}/../jobs/aut_internet_logout.py"
+    executable: /usr/bin/python3
+  register: aut_logout_result
+  changed_when: "'logged out' in aut_logout_result.stdout"
+
+- name: Report it
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ aut_logout_result.stdout | trim }}"

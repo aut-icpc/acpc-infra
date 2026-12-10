@@ -27,7 +27,7 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual([s["targets"][0] for s in jobs["node"]["static_configs"]],
                          [f"198.18.130.1{i}:9100" for i in range(1, 6)])
         self.assertEqual(jobs["domjudge"]["static_configs"][0]["targets"], ["198.18.130.11:443"])
-        self.assertEqual(jobs["domjudge"]["metrics_path"], "/prometheus/metrics")
+        self.assertEqual(jobs["domjudge"]["metrics_path"], "/api/v4/metrics/prometheus")
         self.assertEqual(jobs["acpc_api"]["static_configs"][0]["targets"], ["198.18.130.15:8631"])
 
     def test_compose(self):

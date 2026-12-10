@@ -1,13 +1,13 @@
 # Monitoring: Prometheus and Grafana for our own servers
 
-Written 2026-12-10 (README item 15), **not deployed yet**. What it is for: seeing the contest's servers fail
+Written and deployed 2026-12-10 (README item 15). What it is for: seeing the contest's servers fail
 before teams tell us, and knowing afterwards what failed (last year nobody could say). The SLOs it watches are
 in [capacity.md](capacity.md).
 
 | What | Where | How |
 | --- | --- | --- |
 | CPU, memory, disks, network, clock, failed systemd units of **every VM** | vm.acm1-5 | Ubuntu's `prometheus-node-exporter` on `<vm>:9100` (role `node_exporter`) |
-| **DOMjudge**: queued and judging submissions, teams logged in, submissions | vm.acm1 | DOMjudge's own `/prometheus/metrics` over HTTPS, read-only API account `metrics` (role `domjudge` makes it) |
+| **DOMjudge**: queued and judging submissions, teams logged in, submissions | vm.acm1 | DOMjudge's own `/api/v4/metrics/prometheus` over HTTPS, read-only API account `metrics` (role `domjudge` makes it) |
 | **The contest PCs** (heard, silent, image and team-list versions, clocks) and **the print queue** | vm.acm5 | acpc-api's `/metrics` (answers only requests from vm.acm5 itself) |
 | Each team's **backup filesystem** use, **certificate expiry** (judge, vm.acm5) | vm.acm5 | `acpc-monitor-textfile` every 5 minutes into node_exporter's textfile directory |
 | Collection, 30 days of history, alert rules | vm.acm5 | Prometheus 3.16 in Docker, on `127.0.0.1:9090` only |

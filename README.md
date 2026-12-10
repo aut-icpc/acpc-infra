@@ -55,12 +55,14 @@ vm.acm5 (docs/control.md; deployed 2026-12-09, the stand-in S3 server removed):
    rest-server and acpc-api in containers (the image's TODO.md). Deployed
    2026-12-09; load-tested the same day (the image's `tests/rest-load-test.sh`: 70 teams every 2 minutes, 350
    backups, none failed, 1-2 s each; all 70 at once, 15-28 s each).
-7. Printing: **redone 2026-12-10 (written, not deployed)** (docs/control.md, "Printing"): the printer is on no
+7. Printing: **redone and deployed 2026-12-10** (docs/control.md, "Printing"): the printer is on no
    network, so a person prints by hand. DOMjudge's `acpc-print` posts each job to acpc-api on vm.acm5, which makes
    a PDF (team, seat, file, page X of Y), enforces 100 pages per team per 24 hours and lists the jobs at
    `/print` for the print person (icpcadmin's password; the browser's certificate warning clicked through, both
-   the user's choices). Role `printing` now only removes the 2026-12-08 CUPS queue. Before deploying: make
-   `acpc-pki/print-key.vault`. To check: that the domserver image has `python3` (acpc-print needs it).
+   the user's choices). Role `printing` now only removes the 2026-12-08 CUPS queue (removed on vm.acm5). Tested on
+   the servers: DOMjudge's acpc-print (in the domserver container, as www-data) queued a job, the page refused it
+   without a login, listed it with icpcadmin's password, the PDF came out right, Done moved it to the reprint list.
+   Not yet tested: a team printing through the team page or `printfile` (needs a contest and a team login).
 7b. **A contest day:** `playbooks/contest-day.yml` (docs/control.md): backup server, DOMjudge import, the
    signed list to every PC, in that order.
    The servers part tested 2026-12-09 (five lists loaded); the push to PCs needs PCs vm.acm5 can reach (a lab
@@ -88,11 +90,12 @@ Small:
     contest PC reports each boot and each team login and logout to `acpc-api` on vm.acm5, port 8631;
     staff run `sudo acpc-pcs` there (`--ips` for SSH). Tested on the controller
     (`tests/test_acpc_api.py`).
-15. **Metrics, graphs and alerts: written 2026-12-10, not deployed** ([docs/monitoring.md](docs/monitoring.md)):
+15. **Metrics, graphs and alerts: deployed 2026-12-10** ([docs/monitoring.md](docs/monitoring.md)):
     node_exporter on every VM, DOMjudge's own metrics (read-only account `metrics`), acpc-api's `/metrics` (the PCs
     through their heartbeats, the print queue), team backup use and certificate expiry from a textfile, Prometheus
-    and Grafana in Docker on vm.acm5 with ACPC's alert rules and an overview dashboard. Before deploying: two
-    secrets in acpc-pki (the doc says how). **decide:** where alerts go (a Grafana screen in the staff room
+    and Grafana in Docker on vm.acm5 with ACPC's alert rules and an overview dashboard. On deployment every target
+    was up, all 13 rules loaded and none fired. The judgehosts still run DOMjudge 9.0.2-acpc.2 (the acpc.3 images
+    and their fresh database are the next DOMjudge deployment). **decide:** where alerts go (a Grafana screen in the staff room
     today; e-mail or a messenger need the internet, which the VMs reach only through AUT's portal).
 15b. **decide: metrics from every contest PC?** Today the PCs report only through their heartbeat (every 5
     minutes: alive, versions, clock, the copy's state). Options: (a) nothing more; (b) a few more numbers in the
@@ -103,10 +106,17 @@ Small:
     the PC that crashed out of memory?"); the logs on the stick already answer most of it afterwards.
 16. When all is done: `deployment_stage: contest`.
 
-Notes for running it: AUT's portal keeps only two or three devices of one account online (the oldest is
-logged out), so log in only the VMs that download, two at a time (`./run --workflow aut-internet-login.yml`).
-Docker Hub is refused from Iran; images come through docker.mobinhost.com and other mirrors (role
-`docker_compose`).
+Notes for running it: **AUT's portal keeps only about three devices of one account online, and the account
+owner's own laptop or phone is one of them**: a further login drops the oldest session, which can be the owner's
+own (it happened on 2026-12-10, with five VMs logged in one after another). So: log in **at most two VMs at a
+time, only those that download**, and **log them out as soon as their downloads are done**, before the next
+pair:
+
+```sh
+./run --limit 'vm.acm1:vm.acm5' --workflow aut-internet-login.yml -e @~/.config/acm/secrets.yml --ask-vault-pass
+# ... the downloads (apt, image pulls) on those two ...
+./run --limit 'vm.acm1:vm.acm5' --workflow aut-internet-logout.yml
+```
 
 Ansible is the source of truth for changes to `vm.acm1` through `vm.acm5`.
 Add future configuration as roles under `roles/`, invoke them from

@@ -1,4 +1,5 @@
 # Printing (docs/control.md, "Printing"). Since 2026-12-10 the printer is on no network and a person prints by
 # hand from acpc-api's job list (role acpc_api); this role only removes what the held CUPS queue (2026-12-08)
 # installed on vm.acm5. Its files/acpc-print is DOMjudge's print_command (installed by role domjudge).
-printing_remove_packages: [cups, cups-daemon, cups-client, cups-browsed, printer-driver-cups-pdf]
+printing_remove_packages: [cups, cups-daemon, cups-client, cups-browsed, printer-driver-cups-pdf, cups-common, cups-filters,
+                           cups-filters-core-drivers, cups-ipp-utils, cups-ppdc, cups-server-common]

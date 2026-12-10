@@ -16,7 +16,7 @@ scrape_configs:
   # DOMjudge's own metrics (queued and judged submissions, teams logged in), read-only account "metrics"
   - job_name: domjudge
     scheme: https
-    metrics_path: /prometheus/metrics
+    metrics_path: /api/v4/metrics/prometheus
     basic_auth: {username: metrics, password_file: /etc/prometheus/domjudge_metrics_password}
     tls_config: {ca_file: /etc/prometheus/ca.crt}
     static_configs:
