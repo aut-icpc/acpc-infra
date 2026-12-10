@@ -1,0 +1,2 @@
+import java.util.*;import java.io.*;
+public class Main{public static void main(String[] x)throws IOException{BufferedReader br=new BufferedReader(new InputStreamReader(System.in));int n=Integer.parseInt(br.readLine().trim());StringTokenizer st=new StringTokenizer(br.readLine());long[] a=new long[n];for(int i=0;i<n;i++)a[i]=Long.parseLong(st.nextToken());Arrays.sort(a);TreeMap<Long,Integer> c=new TreeMap<>();for(long v:a)c.merge(v,1,Integer::sum);long s=0;for(var e:c.entrySet())s+=e.getKey()*e.getValue();System.out.println(s);}}

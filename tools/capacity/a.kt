@@ -1,0 +1,1 @@
+fun main() { val n = readLine()!!.trim().toInt(); val a = readLine()!!.trim().split(" ").map { it.toLong() }.sorted(); val c = a.groupingBy { it }.eachCount(); var s = 0L; for ((k, v) in c) s += k * v; println(s) }

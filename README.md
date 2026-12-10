@@ -36,6 +36,10 @@ Before any real use:
    (docs/domjudge.md, "Placement").
 4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
    (postponed on 2026-12-05; only the smoke test has run).
+   **Sized 2026-12-10** ([docs/capacity.md](docs/capacity.md)): SLOs for the opening rush and a queue model
+   from measured compile/run costs and real contest data. Today's 6 judgedaemons give 2-4 minute verdicts
+   when A and B come at once; 14 (with a precompiled header) to 18 are needed, 10-12 at the least. The stress
+   test is the go/no-go gate that measures DOMjudge's own overheads.
 5. DOMjudge's config checker and the contest-day checklist (docs/domjudge.md).
 5b. No second login in the browser (decided 2026-12-07): the image's nginx sends DOMjudge's
     `X-DOMjudge-Login` and `X-DOMjudge-Pass` for the team logged in on the PC, and role `domjudge` sets

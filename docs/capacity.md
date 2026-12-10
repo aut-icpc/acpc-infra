@@ -1,0 +1,236 @@
+# Judging capacity: the opening rush (SLOs and sizing)
+
+Written 2026-12-10. The question: in the first minutes every team submits the two easy problems, and the
+judge falls behind. What wait is acceptable, and what does it take to stay inside it, with margins and
+worst cases? Inputs are measurements where we could make them, real contest data, and a queue model
+(`tools/capacity/`); every unmeasured number is marked, with a range.
+
+**Short answer.** The judge is not "dying": it queues. With today's **6 judgedaemons** the modelled opening
+rush gives a p95 time to verdict of **2-4 minutes** and a queue that takes 17-21 minutes to drain. To meet the
+SLO below with one judgehost VM lost, we need **14 judgedaemons** (7 judgehost VMs of today's shape) **with a
+precompiled `bits/stdc++.h`**, or **18** (9 VMs) without it, if A and B come at once (the design point);
+**10 or 12** if the shuffled B is found a few minutes after A (the expected case, §2). Then prewarm every
+daemon before the start, drop the team page's refresh from 30 s to 10 s, keep memory limits at 256 MB
+(32 MB breaks Java, Kotlin and Python outright), and load-test before the contest to confirm the two numbers
+we could not measure.
+
+## 1. What "good" means: the SLOs
+
+### Why the wait matters, beyond comfort
+
+- **Penalty is counted at submission time**, not verdict time (ICPC scoring; DOMjudge the same), so a slow
+  judge costs no penalty directly. But a **Wrong Answer that arrives late delays the fix**, and every minute
+  until the accepted submission is a penalty minute. A team that waits 3 minutes for its WA pays ~3 penalty
+  minutes more than a team judged at once.
+- **It is unfair, not just slow**: the queue is FIFO, so latency depends on *when* a team submitted relative
+  to the herd. Teams early in the burst get fast verdicts, teams in the middle wait minutes. Regional ranks
+  are routinely separated by a few penalty minutes; a judge-induced difference of more than about one minute
+  is a fairness problem.
+- **Psychology.** Response-time research: ~1 s keeps flow, ~10 s is the limit of attention, beyond that people
+  switch tasks ([Nielsen](https://www.nngroup.com/articles/response-times-3-important-limits/)); a judge
+  cannot be under 10 s for problem B anyway (below), so teams will switch tasks, which is fine if the wait is
+  *predictable*. Waits that are uncertain or unexplained feel longer and cause anxiety
+  ([Maister, "The Psychology of Waiting Lines"](https://uen.pressbooks.pub/servicesmgt/chapter/chapter-12-the-psychology-of-waiting/));
+  visible progress reduces it ([Myers, CHI '85](https://www.cs.cmu.edu/~bam/papers/percentdoneCHI85.pdf)).
+  DOMjudge shows only "pending". In practice, past about two minutes of "pending" teams start sending
+  clarification requests ("is the judge down?"), staff get pulled into answering them, and teams stop
+  trusting the system, which costs them more than the minutes.
+
+So: **one minute** as the p95 bound (≈ at most one penalty minute of distortion for most teams), **two
+minutes** as the hard ceiling (beyond it, the clarification storm and loss of trust).
+
+### SLIs and targets
+
+Measured per submission, from the moment DOMjudge stores it.
+
+| SLI | Opening rush (first 30 min) | Steady state |
+|---|---|---|
+| **Queue wait**: submitted → a judgedaemon starts it. *The capacity SLO: only hardware moves it.* | p95 ≤ 30 s, max ≤ 60 s | p95 ≤ 10 s |
+| **Verdict latency**: submitted → verdict stored | p95 ≤ 60 s, max ≤ 120 s | p95 ≤ 30 s |
+| **Verdict seen**: + the team page's refresh | p95 ≤ 75 s (needs refresh ≤ 10 s) | p95 ≤ 40 s |
+| Submissions lost, judging errors (`internal error`), verdicts wrong because of the infrastructure | **0** | 0 |
+| Team pages and submit (DOMserver) | p95 ≤ 2 s, p99 submit ≤ 3 s, no 5xx | same |
+
+Plus one **budget for the jury**, because no hardware can fix it: **a problem's worst accepted judging
+(compile + every test near the time limit) should fit in 30 s** on the judge (§4, problem B breaks it).
+
+Error budget for the rush: the targets may be missed in the *adversarial* case only (§3), never in the
+design case.
+
+## 2. The load: real contest data and our scenarios
+
+**Real data** (`tools/capacity/scoreboard_rush.py` on the published scoreboards; each team's tries on a
+problem are counted at its solve minute, which bunches them up: an upper bound on peaks):
+
+| Contest | Teams | Easiest problem | Busiest 1 min | Busiest 5 min | Busiest 10 min |
+|---|---|---|---|---|---|
+| [ICPC East Division 2026](https://east.na.icpc.global/scoreboard/2026/eastdiv/index.html) | 258 | A: tried by 249, **1.90 submissions per team**, first solve min 13, median min 25 | 45 (0.17/team) | 159 (0.62/team) | 268 (1.04/team) |
+| [ICPC Pacific Northwest 2026](https://pnw.na.icpc.global/scoreboard/2026/real/index.html) | 124 | tried by 74, 1.26 per team, first solve min 4 | 23 (0.19/team) | 48 (0.39/team) | 66 (0.53/team) |
+
+Scaled to **70 teams**: about **12 submissions in the busiest minute, 43 in five, 73 in ten**.
+
+**Our problems** (as given 2026-12-10): **A** 10 tests, **B** 30 tests, both 1 s and 256 MB, both easy.
+**Language mix** (assumption, typical for regionals): C++ 85%, Python 8%, Java 5%, Kotlin 1%, C 1%.
+**Verdicts** (East's easiest problem: 52% of submissions accepted): first try AC 52%, retry AC 60%;
+the rest WA 58%, TLE 15%, RTE 12%, CE 15%; up to 4 tries; a team retries 30-180 s after its verdict, so a slow
+judge also delays the retries (the model feeds that back).
+
+| Scenario | First tries | Judgings in total | Compared to real data |
+|---|---|---|---|
+| **observed** | East's busiest 10 minutes, scaled | ~73 | as measured |
+| **user** (as asked) | every team: A within minutes 0-10, B within 2-12 | ~245 | ~3x the busiest real 10 min |
+| **burst** (design point) | A within the *same two minutes* (4-6), B within 5-8: trivial problems, everyone reads them at once | ~245, most within 4 min | the harshest plausible start |
+| **shuffled** (expected) | A as in burst; B is shuffled into the set: first tries spread over minutes 6-12 | ~245, over ~8 min | likely, not guaranteed |
+
+**Why the shuffled case is not the design point:** teams of three split the problem set between them, so an
+easy problem is found within minutes wherever it is; and the first accepted B on the scoreboard sends every
+team to B within minutes ("scoreboard following"), which bunches the arrivals up again. Shuffling spreads
+the load out on average; it does not bound it.
+
+Growth margin: each scenario also with **105 teams** (1.5x).
+
+## 3. What one judging costs (measured)
+
+Measured 2026-12-10 in the contestant image's build VM, which has the judge's exact toolchain (gcc-14 14.2.0,
+OpenJDK 21.0.8, kotlinc 1.9.24, PyPy 7.3.18), with the judge's exact command lines
+(`tools/capacity/run.sh`), then scaled to the judgehosts with one CPU probe run on both
+(`tools/capacity/probe.py`, Ubuntu 24.04's python3.12 on both sides):
+
+| | Build VM (i5-7360U) | acm2 / acm3 (E5-2687W v4) | acm4 (E5-2690 v4) | acm1 / acm5 (Gold 6148) |
+|---|---|---|---|---|
+| probe, s (lower is faster) | 0.157 | 0.169-0.172 | 0.166 | 0.155 |
+
+So the judging CPUs are **~10% slower** than the measuring machine (factor 1.10; pessimistic 1.25). acm4 is
+*not* slower per core than acm2/3 in this probe (`docs/domjudge.md` "Placement" assumed it is, from the
+base clock): confirm with the jury's solutions timed on each judgehost before deciding to drop it.
+
+**Compile** (warm caches; cold first compile +0.9 s), and **memory**:
+
+| | Compile | Run, small / 200k-number input | Peak memory, small / big |
+|---|---|---|---|
+| **C++** (`bits/stdc++.h`) | **3.75 s** (cold 4.6) | 0.003 / 0.08 s | 2 / 16 MB |
+| C++ with only the needed headers | 1.50 s | | |
+| **C++ with a precompiled `bits/stdc++.h`** | **1.36 s** (same output) | | |
+| C | 0.11 s | 0.003 s | |
+| Java | 0.75 s | 0.05 / 0.25 s | **40** / 75 MB (heap 128 MB) |
+| Kotlin | **4.9 s** (445 MB to compile) | 0.21 / 0.57 s | **56** / 92 MB |
+| Python (PyPy) | 0.25 s | 0.08 / 0.18 s | **63** / 117 MB |
+
+The static link alone is 0.08 s: **C++ compile time is the header**, which is why a precompiled header
+(R2) is the biggest single lever.
+
+**Not measured (the two biggest uncertainties)**: DOMjudge's own cost per judging (fetch, chroot, posting
+results; assumed 1 s, pessimistic 2 s) and **per test case** (runguard, cgroup, the compare program, one API
+call per result; assumed 0.25 s, pessimistic 0.5 s). Problem B multiplies the second by 30. The load test (R10)
+measures both.
+
+**One judging, C++ on the judge:**
+
+| | typical | pessimistic | adversarial (every test near 1 s) |
+|---|---|---|---|
+| A accepted (10 tests) | ~9 s | ~14 s | ~23 s |
+| **B accepted (30 tests)** | **~18 s** | **~27 s** | **~55 s** |
+| Wrong answer (lazy evaluation stops at the first failing test) | 5-15 s | 8-25 s | |
+| Time limit exceeded (killed at 1 s + 1 s overshoot) | +2 s on the failing test | | |
+
+**Cold start**, per daemon and per problem: the first judging downloads the test data and builds the compare
+program (assumed +5 s, pessimistic +10 s). More daemons means more cold judgings: without prewarming,
+*adding* daemons makes the first verdicts slower (visible in the model's "observed" scenario).
+
+**B alone breaks the latency target in the adversarial case**: 55 s of judging leaves nothing for the
+queue. That is problem design, not capacity (R6).
+
+## 4. Results: the queue model
+
+`tools/capacity/judging_model.py`: 150 Monte-Carlo runs per point; c judgedaemons; FIFO; lazy evaluation;
+retries fed back; idle daemons poll every ≤5 s; cold starts; profiles typical / pessimistic / adversarial
+as in §3. All results: `tools/capacity/results-2026-12-10.jsonl`. Below: **queue wait p95 / worst wait p95 /
+verdict p95, seconds**; ✓ meets the rush SLO (wait p95 ≤ 30, worst ≤ 60, verdict p95 ≤ 60).
+
+**Today (c = 6):**
+
+| Scenario, 70 teams | typical | pessimistic |
+|---|---|---|
+| observed | 5 / 5 / 25 ✓ | 5 / 5 / 38 ✓ |
+| user (as asked) | 9 / 21 / 26 ✓ | 55 / 88 / 76 ✗ |
+| **burst** | **98 / 120 / 111 ✗** | **221 / 257 / 240 ✗**, drains in ~21 min |
+
+So today's judge copes with real-contest rates and fails a burst start: verdicts of 2-4 minutes, the queue
+gone only after ~20 minutes. That matches "the servers are dying in the first ten minutes".
+
+**Design point: burst, 70 teams, pessimistic**:
+
+| c | without precompiled header | with precompiled header |
+|---|---|---|
+| 8 | 128 / 154 / 148 ✗ | 88 / 112 / 107 ✗ |
+| 10 | 74 / 93 / 96 ✗ | 47 / 62 / 67 ✗ |
+| 12 | 42 / 55 / 65 ✗ | **25 / 36 / 46 ✓** |
+| 16 | **17 / 28 / 41 ✓** | 9 / 18 / 36 ✓ |
+| 20 | 6 / 16 / 39 ✓ | 5 / 10 / 36 ✓ |
+
+**Margins checked on top:**
+
+| Check | without PCH | with PCH |
+|---|---|---|
+| design point | 16 | 12 |
+| **+ one judgehost VM lost (N+1: 2 daemons)** | **18** | **14** |
+| 105 teams, burst, typical | 16 ✓ (12/22/28) | 12 ✓ (17/27/30) |
+| 105 teams, burst, pessimistic | 20 ✓ (27/38/51) | 16 ≈ (35/45/56: wait p95 just over) |
+| adversarial (every accepted run near the limit) | 24+ still ✗ | 24 ✓ only at 70 teams |
+
+**Expected case (B shuffled, minutes 6-12), 70 teams, pessimistic:** c=8 without PCH 26 / 47 / 49 (wait p95
+just over), **c=10 ✓** (10 / 23 / 38); with PCH **c=8 ✓** (14 / 31 / 38). Plus N+1: **12 without, 10 with**. At
+105 teams it needs 12 without, 10 with (before N+1). Today's 6: 102 / 136 / 124 ✗ (52 / 80 / 73 with PCH).
+
+The adversarial case is not designed for: it is answered by the jury's budget (R6), and an accepted easy
+solution near 1 s on every test is rare.
+
+## 5. What we need (not what we have)
+
+| Resource | Have | Need | Why |
+|---|---|---|---|
+| **Judging CPUs** (isolated, one daemon each) | 6 (3 VMs x 2) | **recommended: 14 with R2, 18 without** (7 or 9 VMs x 2): the burst + N+1. **Minimum: 10 with R2, 12 without** (5 or 6 VMs): the shuffled case + N+1, no margin for A and B together | §4 |
+| Judgehost VM shape | 4 vCPU (2 judging + 2 housekeeping), 8 GB | same | 2 compiles in flight: g++ 358 MB, kotlinc 445 MB, runs ≤ 256 MB each, plus the chroot's page cache; today 1.7 GB used |
+| Judgehost CPU | Broadwell E5 v4, AVX2, no AVX-512 | **same model on every judgehost**, vCPUs that are **whole cores, not hyperthread siblings**, not shared with other VMs | fairness: the same program must get the same time on every daemon (ask the hypervisor admin; not visible from inside) |
+| DOMserver (acm1) | 4 vCPU, 8 GB | **8 vCPU, 16 GB** (estimate, confirm in R10) | 16 daemons post one result per test: ~25-40 requests/s at the peak, plus 70 team pages and clarification polls (~6-10/s); at 30-100 ms of PHP each this is 1.5-4 cores; aim for ≤ 50% at the peak |
+| PHP-FPM workers | 40 | 40 (check in R10) | ≥ concurrent requests at the peak with margin |
+| vm.acm5 (backups, API) | as is | as is | load-tested 2026-12-09: 70 teams at once, no failure |
+| Network | lab ports 10/100 | as is | submissions are KB; 70 problem PDFs at the start ≈ 70 MB |
+
+## 6. Recommendations, each with its cost
+
+| # | What | Gain | Cost / risk |
+|---|---|---|---|
+| R1 | **More judgehosts**: +4 VMs (with R2) or +6 (without), today's shape, same CPU model; at least +2 / +3 | the SLO at the design point, N+1 | hypervisor capacity; each VM needs the deploy (images ~1 GB via the mirror, AUT portal) |
+| R2 | **Precompiled `bits/stdc++.h`** in the judgehost image (aut-icpc/domjudge-2026 workflow: `g++-14 -x c++-header -g -O2 -std=gnu++23` into the chroot's `bits/stdc++.h.gch`) | C++ compile 3.75 → 1.36 s, worth ~4 daemons | 191 MB more image; rebuild if the flags change. GCC uses it only when the flags match and nothing precedes the include (`#define _GLIBCXX_DEBUG` first: falls back, still correct), so verdicts cannot change; WF does not do it, but compile time is not part of any verdict |
+| R3 | **Prewarm** at T−20 min: the jury submits its solutions to every problem, at least as many copies as daemons, so every daemon judges every problem once | removes cold starts from the first verdicts | 10 minutes of a staff member; a checklist line |
+| R4 | **Team page refresh 30 s → 10 s** (hard-coded in DOMjudge's `Team/MiscController.php`: a commit in our fork) | verdict seen up to 20 s sooner (p95 −20 s) | ~5 requests/s more on acm1 |
+| R5 | **Memory limits ≥ 256 MB.** 32 MB: every Java and Kotlin submission becomes an `internal error` (DOMjudge reserves 128 MB for the JVM, the heap goes negative) and PyPy cannot start (63 MB). Minimum for all languages: ~192 MB | no mass judging errors and rejudges | none; if a low limit is wanted, say which languages can meet it |
+| R6 | **The jury's budget**: worst accepted judging ≤ 30 s. B: 30 tests x (1 s + 0.5 s) ≈ 48-55 s. Merge B's tests into fewer files (several cases per file) or accept B as the slow one | B's judging from ~18 s to ~8 s typical | the input format must allow several cases per file |
+| R7 | acm1 to 8 vCPU / 16 GB | headroom for 16 daemons' API traffic | hypervisor; confirm need in R10 |
+| R8 | **Measure the SLIs** (README item 15): queue depth and the oldest pending submission's age (DOMjudge's API), judging duration, judgehost last poll, acm1 CPU and PHP-FPM busy workers. **Alerts:** oldest pending > 60 s, a judgehost silent > 60 s, FPM > 80% busy | breaches seen in seconds, not from clarifications | Prometheus + Grafana on acm5 (item 15); a small exporter for DOMjudge's API |
+| R9 | **Runbook for a breach**: spare judgehost VMs deployed and powered off (cold standby, registered in DOMjudge), start them; an announcement ready to send: "The judging queue is about N minutes. Penalty time counts from the moment you submit." | uncertainty removed (Maister), capacity in minutes | 1-2 VMs' disk; a text |
+| R10 | **Load test as the go/no-go gate** (README item 4): the burst scenario replayed against DOMjudge with 70 test teams and the language mix; measure per-judging and per-test overhead, acm1's CPU and FPM; recalibrate this model with the measured numbers | turns the two estimates into measurements | needs a DOMjudge deployment (the WF 2026 judge, item 1) and a few hours |
+| R11 | Time each judgehost with the jury's solutions; if one differs by more than ~5%, take it out of judging | fairness | minutes, during R3 |
+
+**Also worth worrying about**, not capacity but the same ten minutes:
+- **Rejudges.** A wrong test file or checker found at minute 15 means rejudging every A submission: the
+  rush again (~245 judgings, all queued at once: ~4 minutes of judging at 14 daemons, longer at once than any
+  contest arrival). Prewarm and the jury's checks (R3, R5) are what
+  prevent it.
+- **acm1 is a single point of failure**: DOMserver and database on one VM, backups every 15 minutes (RPO
+  15 min), restore never rehearsed (RTO unknown). A restore drill before the contest.
+- **We do not know what failed last year.** Without metrics (R8) the next failure will be just as
+  unexplained.
+
+## 7. How to rerun
+
+```sh
+cd tools/capacity
+python3 judging_model.py typical            # one profile, scenarios observed/user/burst; JSON lines: p50/p95/p99,
+                                            # wait_p95, drain, ...; "shuffled": call study("shuffled", ...)
+python3 scoreboard_rush.py scoreboard.html  # a published ICPC scoreboard (att/min cells) -> the rush profile
+./run.sh                                    # on a machine with the WF 2026 toolchain: compile/run timings
+```
+
+Change `judging_model.py`'s `PROFILES` when R10 gives measured overheads, and `TESTS` for other problems.
