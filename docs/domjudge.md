@@ -56,9 +56,11 @@ in `/root/.docker/config.json` on each VM).
 | vm.acm5 | nothing from DOMjudge (control VM; it has the 50 GB disk) |
 
 The VMs run on different physical CPUs: acm2 and acm3 on Xeon E5-2687W v4 (3.0 GHz), acm4 on
-E5-2690 v4 (2.6 GHz), acm1 and acm5 on Xeon Gold 6148 (2.4 GHz). A submission's run time can
-differ between judgehosts. Set time limits against the slowest judgehost, or judge on one CPU model
-only (remove acm4 from `domjudge_judgehosts`).
+E5-2690 v4 (2.6 GHz), acm1 and acm5 on Xeon Gold 6148 (2.4 GHz). By base clock acm4 looked slower, but a
+single-thread probe on 2026-12-10 put it level with acm2 and acm3 (within 3%; both turbo to 3.5 GHz) and the
+Gold 6148 about 9% faster ([capacity.md](capacity.md)). Confirm with the jury's solutions timed on every
+judgehost before the contest; never judge on the Gold 6148 (it also has AVX-512, the others not). Planned:
+one 8-vCPU judgehost per E5 v4 server, 18 judgedaemons (capacity.md, "The proposal for the hosts").
 
 ## What the deployment does
 
