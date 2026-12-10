@@ -17,6 +17,10 @@
       - item >= 0
       - item < ansible_facts.processor_vcpus
       - ansible_facts.kernel is version('5.19', '>=')
+      - ansible_facts.processor_vcpus - (domjudge_daemon_ids | length) >= domjudge_housekeeping_cpus
+    fail_msg: >-
+      Daemon {{ item }}: needs a CPU of its own below {{ ansible_facts.processor_vcpus }} and at least
+      {{ domjudge_housekeeping_cpus }} CPU(s) left for the system (docs/capacity.md).
   loop: "{{ domjudge_daemon_ids }}"
   when: domjudge_component == 'judgehost'
 

@@ -18,6 +18,10 @@ services:
     secrets: [judgehost_password]
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
+{% if domjudge_judgings_tmpfs_size %}
+    tmpfs:
+      - /opt/domjudge/judgehost/judgings:size={{ domjudge_judgings_tmpfs_size }},exec,mode=0755
+{% endif %}
     healthcheck:
       test: [CMD-SHELL, "pgrep -u domjudge -f '/opt/domjudge/judgehost/bin/judgedaemon' >/dev/null"]
       interval: 10s

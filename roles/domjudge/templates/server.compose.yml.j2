@@ -9,6 +9,7 @@ services:
       - --innodb-log-file-size={{ domjudge_mariadb_innodb_log_file_size }}
       - --innodb-buffer-pool-size={{ domjudge_mariadb_innodb_buffer_pool_size }}
       - --open-files-limit={{ domjudge_mariadb_open_files_limit }}
+      - --innodb-flush-log-at-trx-commit={{ domjudge_mariadb_innodb_flush_log_at_trx_commit }}
     ulimits:
       nofile: {soft: {{ domjudge_mariadb_open_files_limit }}, hard: {{ domjudge_mariadb_open_files_limit }}}
     environment:

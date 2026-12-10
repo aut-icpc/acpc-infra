@@ -49,6 +49,11 @@ domjudge_mariadb_max_allowed_packet: 256M
 domjudge_mariadb_innodb_log_file_size: 2G
 domjudge_mariadb_innodb_buffer_pool_size: 1G
 domjudge_mariadb_open_files_limit: 10000
+# InnoDB's commit durability (docs/capacity.md, "The proposal for the hosts"). 1 = every commit flushed to
+# disk (MariaDB's default); 2 = written at once, flushed every second: on vSAN with hard disks each judging
+# result is a commit, and 2 takes the disk out of that path. The cost: a crash of the VM (not of MariaDB)
+# loses up to the last second of writes. Keep 1 until the load test shows commit latency.
+domjudge_mariadb_innodb_flush_log_at_trx_commit: 1
 
 # Database backups on the server: a systemd timer dumps the database and keeps the newest copies,
 # with the DOMserver's etc directory and the generated secrets (all a restore needs).
@@ -73,3 +78,10 @@ domjudge_isolate_cpus: true
 domjudge_allow_reboot: false
 # Refuse to deploy on a host whose clock is not synchronised (chrony from the faculty NTP server).
 domjudge_require_ntp: true
+# Judgehosts: keep at least this many CPUs out of judging, for the system, Docker and the judgedaemons' own
+# processes (one API call per test result). With 4 vCPUs: 2 judging (today); with 8: up to 6 (docs/capacity.md).
+domjudge_housekeeping_cpus: 1
+# Judgehosts: the judging directory in RAM (tmpfs of this size per daemon, e.g. "3g"), so compiled programs,
+# test outputs and the test case cache never wait for vSAN. Empty: on disk (DOMjudge's default). A full
+# tmpfs fails judgings, so size it from the load test: test data of every problem + output limit x tests.
+domjudge_judgings_tmpfs_size: ""

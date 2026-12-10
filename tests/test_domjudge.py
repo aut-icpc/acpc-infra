@@ -153,3 +153,25 @@ if __name__ == "__main__":
         values = self.values()
         self.assertEqual(values["acpc_pki_dir"], "/checkout/acpc-infra/playbooks/../../acpc-pki")
         self.assertTrue(values["domjudge_tls_key_file"].endswith("/judge.key.vault"))
+
+
+class CapacitySettingsTests(DomjudgeComposeTests):
+    def test_mariadb_commit_mode_is_a_setting(self):
+        text = self.render("server")
+        self.assertIn("--innodb-flush-log-at-trx-commit=1", text)
+
+    def test_judgings_on_disk_by_default(self):
+        parsed = yaml.safe_load(self.render("judgehost", "vm.acm2"))
+        for service in parsed["services"].values():
+            self.assertNotIn("tmpfs", service)
+
+    def test_judgings_tmpfs_when_sized(self):
+        path = ROOT / "roles/domjudge/defaults/main.yml"
+        original = path.read_text()
+        try:
+            path.write_text(original.replace('domjudge_judgings_tmpfs_size: ""', 'domjudge_judgings_tmpfs_size: "3g"'))
+            parsed = yaml.safe_load(self.render("judgehost", "vm.acm2"))
+        finally:
+            path.write_text(original)
+        for service in parsed["services"].values():
+            self.assertEqual(service["tmpfs"], ["/opt/domjudge/judgehost/judgings:size=3g,exec,mode=0755"])

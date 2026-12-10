@@ -28,4 +28,6 @@ domjudge_tls_ca_file: "{{ acpc_pki_dir }}/ca.crt"
 domjudge_admin_password_file: "{{ acpc_pki_dir }}/domjudge-admin.vault"
 domjudge_timezone: Asia/Tehran
 # DAEMON_ID also selects the CPU a daemon judges on: keep CPU 0 (and here 3) for the system.
+# Once the judgehosts have 8 vCPUs (docs/capacity.md, "The proposal for the hosts"): [1, 2, 3, 4, 5, 6],
+# then run with -e domjudge_allow_reboot=true between contests (isolcpus changes).
 domjudge_daemon_ids: [1, 2]
