@@ -77,6 +77,11 @@ prune their teams' repositories.
 
 ## Printing: a held CUPS queue (role `printing`)
 
+**To be redone** (2026-12-10): the printer is not on the university network, so this queue can never
+reach it (`print_device_uri` below cannot work); a staff member prints the teams' files by hand from his
+own PC. Proposal in README item 7 (not decided). Until then the queue below is what is deployed: it writes
+PDFs to `/var/spool/cups-pdf` here.
+
 Teams print from DOMjudge's team page or with the image's `printfile` (DOMjudge's API,
 `POST /api/v4/printing/team`). DOMjudge's `print_command` (set by role `domjudge` through the API) is
 `acpc-print` (`roles/printing/files/acpc-print`, bind-mounted read-only into the domserver container at
