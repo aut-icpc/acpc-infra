@@ -9,7 +9,7 @@ playbook prints this). Set up so the contestant image can be tested against real
 | --- | --- | --- |
 | vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | runs, **not load- or stress-tested**, no contest checks done |
 | vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
-| vm.acm5 | backups (rest-server), printing (held CUPS queue), ACPC's API; the staff's way into the contest PCs (SSH) | **deployed 2026-12-09** (docs/control.md), backups load-tested the same day (item 6); printing to be redone by hand (item 7) |
+| vm.acm5 | backups (rest-server), ACPC's API with the print job list; the staff's way into the contest PCs (SSH) | **deployed 2026-12-09** (docs/control.md), backups load-tested the same day (item 6); printing to be redone by hand (item 7) |
 
 Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` active; the smoke test
 (`playbooks/domjudge-smoke.yml`) accepted one submission per language; the contestant image tested
@@ -55,18 +55,12 @@ vm.acm5 (docs/control.md; deployed 2026-12-09, the stand-in S3 server removed):
    rest-server and acpc-api in containers (the image's TODO.md). Deployed
    2026-12-09; load-tested the same day (the image's `tests/rest-load-test.sh`: 70 teams every 2 minutes, 350
    backups, none failed, 1-2 s each; all 70 at once, 15-28 s each).
-7. Printing: **written 2026-12-08** (role `printing`, DOMjudge's `print_command` `acpc-print`, docs/control.md
-   "Printing"): held CUPS queue on vm.acm5 (deployed 2026-12-09), page limits per team. To do: DOMjudge's side with
-   its next deployment (the domserver container gets a bind mount), try a job end to end.
-   **To redo (user, 2026-12-10; not built):** the printer is not on the university network, so no server can
-   reach it; a staff member prints by hand from his PC (on the network, OS unknown), which the printer is
-   attached to. Proposal: `acpc-print` keeps its layout (team, seat, file, time, page X of Y on every page)
-   but writes a PDF into a folder on vm.acm5 instead of a CUPS queue; a password-protected page in acpc-api
-   lists new jobs oldest first (team, seat, file, pages), opens each as a PDF to print from the browser and
-   marks it done (done jobs kept for reprints); the per-team page limit moves into `acpc-print` (DOMjudge
-   shows the refusal). CUPS, the held queue, its staff accounts and the SSH tunnel go. Optional, only if
-   the volume needs it: a script on the print PC that prints new PDFs to its default printer (costs an
-   install on a PC we don't know; jams go unnoticed).
+7. Printing: **redone 2026-12-10 (written, not deployed)** (docs/control.md, "Printing"): the printer is on no
+   network, so a person prints by hand. DOMjudge's `acpc-print` posts each job to acpc-api on vm.acm5, which makes
+   a PDF (team, seat, file, page X of Y), enforces 100 pages per team per 24 hours and lists the jobs at
+   `/print` for the print person (icpcadmin's password; the browser's certificate warning clicked through, both
+   the user's choices). Role `printing` now only removes the 2026-12-08 CUPS queue. Before deploying: make
+   `acpc-pki/print-key.vault`. To check: that the domserver image has `python3` (acpc-print needs it).
 7b. **A contest day:** `playbooks/contest-day.yml` (docs/control.md): backup server, DOMjudge import, the
    signed list to every PC, in that order.
    The servers part tested 2026-12-09 (five lists loaded); the push to PCs needs PCs vm.acm5 can reach (a lab
@@ -324,5 +318,5 @@ restores and upgrades.
 
 ## Control VM
 
-`playbooks/control.yml` puts the backup server, the print queue and ACPC's API on vm.acm5: see
+`playbooks/control.yml` puts the backup server and ACPC's API (with the print job list) on vm.acm5: see
 [the control VM](docs/control.md).

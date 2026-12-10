@@ -1,5 +1,5 @@
-# The control VM (group control): the teams' backups (rest-server), printing (CUPS, held jobs), ACPC's API
-# server (docs/control.md). Needs acpc-pki's control certificate: --vault-id acpc-pki@FILE.
+# The control VM (group control): the teams' backups (rest-server), ACPC's API server with the print job list
+# (docs/control.md); role printing removes the old CUPS queue. Needs acpc-pki's control certificate: --vault-id acpc-pki@FILE.
 #   .venv/bin/ansible-playbook playbooks/control.yml --ask-become-pass
 - name: Deployment stage
   ansible.builtin.import_playbook: stage-warning.yml

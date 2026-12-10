@@ -73,7 +73,7 @@
   ansible.builtin.include_tasks: "{{ domjudge_component }}.yml"
 
 - name: Install the print command (role printing's acpc-print) for the domserver container
-  when: domjudge_component == 'server' and domjudge_print_enabled
+  when: domjudge_component == 'server' and domjudge_print_enabled and domjudge_print_key_file is file
   block:
     - name: Create its directory
       ansible.builtin.file:
@@ -91,13 +91,17 @@
         group: root
         mode: '0755'
 
-    - name: Tell it where the CUPS queue is
+    - name: Give it the print server's address, its key and ACPC's CA
       ansible.builtin.copy:
-        content: "{{ {'uri': domjudge_print_uri} | to_json }}\n"
-        dest: "{{ domjudge_print_dir }}/acpc-print.conf"
+        content: "{{ item.content }}"
+        dest: "{{ domjudge_print_dir }}/{{ item.dest }}"
         owner: root
-        group: root
-        mode: '0644'
+        group: "33"
+        mode: '0640'
+      loop:
+        - {dest: acpc-print.conf, content: "{{ {'url': domjudge_print_url, 'key': lookup('ansible.builtin.unvault', domjudge_print_key_file) | trim} | to_json }}\n"}
+        - {dest: ca.crt, content: "{{ lookup('ansible.builtin.file', domjudge_tls_ca_file) }}\n"}
+      no_log: true
 
 - name: Render the Compose project
   ansible.builtin.template:
@@ -245,7 +249,7 @@
         force_basic_auth: true
         body_format: json
         body:
-          print_command: "{{ (domjudge_print_dir ~ '/acpc-print [file] [original] [language] [username] [teamname] [location]') if domjudge_print_enabled else '' }}"
+          print_command: "{{ (domjudge_print_dir ~ '/acpc-print [file] [original] [language] [username] [teamname] [location]') if (domjudge_print_enabled and domjudge_print_key_file is file) else '' }}"
           auth_methods: "{{ domjudge_auth_methods }}"
         status_code: 200
       no_log: true

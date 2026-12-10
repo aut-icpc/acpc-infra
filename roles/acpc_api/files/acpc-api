@@ -6,6 +6,10 @@
   POST /v1/heartbeats   a PC is still on (every 5 min)    user acpc-pc, the PCs' key
   POST /v1/logins       a team logged in or out           the team's name and token
   GET  /v1/teamlist     the signed team list in use       user acpc-pc, the PCs' key
+  POST /v1/print        a team's print job, from DOMjudge user acpc-print, DOMjudge's print key
+  GET  /print           the print person's job list       user icpcadmin, icpcadmin's password
+  GET  /print/N.pdf     job N as a PDF                    the same
+  POST /print/N/done    job N printed                     the same
 
 The replies to boots and heartbeats name the team list's version ("teams_version"): a PC with an older one
 fetches it from /v1/teamlist and installs it (the image's acpc-record and acpc-teams, which check the
@@ -18,14 +22,25 @@ the teams in to their backups; HMAC-SHA256 of the team's password, which never l
 Idempotency-Key of the same sender gets 200 and makes no second record. Records go to STATE/records.jsonl,
 one JSON object per line (the staff's acpc-pcs reads it).
 
+Printing (docs/control.md, "Printing"; decided 2026-12-10): the printer is on no network; a person prints by
+hand from a PC that is. DOMjudge's print_command (acpc-print) posts the team's file here; the server lays it
+out as an A4 PDF (team, seat, file and "page X of Y" on every page; Courier, Latin-1: other characters print
+as "?"), refuses it when the team would pass PAGE_LIMIT pages in PERIOD seconds, and keeps it in STATE/print/.
+The print person opens /print: new jobs oldest first, each opened as a PDF, printed from the browser, then
+marked done; done jobs stay for reprints.
+
   acpc-api --config FILE --htpasswd FILE --teams FILE [--teams-sig FILE] --cert FILE --key FILE --state DIR
-           --listen HOST:PORT
-CONFIG is JSON: {"pc_key_hash": "$2y$..."}; TEAMS is the loaded team list (name, uid, location, version).
+           --listen HOST:PORT [--print-page-limit N] [--print-period SECONDS]
+CONFIG is JSON: {"pc_key_hash": "$2y$...", "print_key_hash": ..., "print_staff_hash": ...} (the print hashes
+optional: without them printing answers 503); TEAMS is the loaded team list (name, uid, location, version).
 """
-import argparse, base64, hashlib, http.server, json, os, re, ssl, sys, threading, time
+import argparse, base64, hashlib, html, http.server, json, os, re, ssl, sys, threading, time
 import bcrypt
 
 PC_USER = "acpc-pc"
+PRINT_USER = "acpc-print"
+STAFF_USER = "icpcadmin"
+MAX_PRINT = 2 << 20          # bytes of a print request (the file, base64, in JSON)
 IDEM_KEEP = 3600
 MAX_RECORD = 4096
 MAC_RE = re.compile(r"[0-9a-f]{12}")
@@ -73,12 +88,15 @@ class Store:
 class Auth:
     """bcrypt checks, the good ones remembered (as sha256) so a PC's every heartbeat is not a bcrypt"""
 
-    def __init__(self, pc_hash, htpasswd):
+    def __init__(self, pc_hash, htpasswd, extra=None):
         self.hashes = {PC_USER: pc_hash.encode()}
+        for name, h in (extra or {}).items():
+            if h:
+                self.hashes[name] = h.encode()
         try:
             for line in open(htpasswd):
                 name, _, h = line.strip().partition(":")
-                if name and h and name != PC_USER:
+                if name and h and name not in (PC_USER, PRINT_USER, STAFF_USER):
                     self.hashes[name] = h.encode()
         except FileNotFoundError:
             pass
@@ -102,7 +120,137 @@ class Auth:
         return ok
 
 
-def make_handler(auth, teams, store, teamlist=None):
+def pdf_escape(text):
+    b = text.encode("cp1252", "replace")
+    return b.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+
+
+def make_pdf(text, header):
+    """(pdf bytes, pages): text in Courier 9 on A4, header(page, pages) in Courier-Bold above each page"""
+    cols, rows, left, top = 96, 72, 36, 794
+    lines = []
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = "".join(c if c >= " " or c == "\t" else "?" for c in line).expandtabs(8)
+        lines += [line[i:i + cols] for i in range(0, len(line), cols)] or [""]
+    while len(lines) > 1 and lines[-1] == "":
+        lines.pop()
+    pages = [lines[i:i + rows] for i in range(0, len(lines), rows)] or [[""]]
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>"]
+    kids = []
+    for n, page in enumerate(pages, 1):
+        h_left, h_right = header(n, len(pages))
+        x_right = 595 - 36 - 5.4 * len(h_right)
+        body = b"\n".join(b"(" + pdf_escape(line) + b") Tj T*" for line in page)
+        stream = (b"BT /F2 9 Tf %d 812 Td (" % left + pdf_escape(h_left) + b") Tj ET\n"
+                  + b"BT /F2 9 Tf %.1f 812 Td (" % x_right + pdf_escape(h_right) + b") Tj ET\n"
+                  + b"0.5 w 36 806 m 559 806 l S\n"
+                  + b"BT /F1 9 Tf 10.5 TL %d %d Td\n" % (left, top) + body + b"\nET")
+        objs.append(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+        objs.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents %d 0 R "
+                    b"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>" % len(objs))
+        kids.append(len(objs))
+    objs[1] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (b" ".join(b"%d 0 R" % k for k in kids), len(kids))
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return bytes(out), len(pages)
+
+
+class PrintStore:
+    """STATE/print/N.json (the job) and N.pdf; the page limit per team over the last PERIOD seconds"""
+
+    def __init__(self, path, limit, period):
+        self.path, self.limit, self.period, self.lock = path, limit, period, threading.Lock()
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        self.jobs = {}
+        for f in os.listdir(path):
+            if f.endswith(".json"):
+                try:
+                    j = json.load(open(os.path.join(path, f)))
+                    self.jobs[j["id"]] = j
+                except (OSError, ValueError, KeyError):
+                    pass
+
+    def write(self, name, data):
+        tmp = os.path.join(self.path, name + ".new")
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, os.path.join(self.path, name))
+
+    def used(self, team, now):
+        return sum(j["pages"] for j in self.jobs.values() if j["team"] == team and j["t"] > now - self.period)
+
+    def add(self, job, text):
+        """(job, None) or (None, refusal message)"""
+        with self.lock:
+            now = time.time()
+            stamp = time.strftime("%H:%M", time.localtime(now))
+            seat = f", seat {job['location']}" if job["location"] else ""
+            left = f"{job['teamname']} ({job['team']}){seat}: {job['original']}"[:70]
+            pdf, pages = make_pdf(text, lambda n, of: (left, f"{stamp}  page {n} of {of}"))
+            used = self.used(job["team"], now)
+            if used + pages > self.limit:
+                return None, (f"page limit: {used} of {self.limit} pages used in the last "
+                              f"{self.period // 3600} hours, and this file has {pages}")
+            jid = max(self.jobs, default=0) + 1
+            job = dict(job, id=jid, t=round(now, 3), pages=pages, done=False)
+            self.write(f"{jid}.pdf", pdf)
+            self.write(f"{jid}.json", json.dumps(job).encode())
+            self.jobs[jid] = job
+            return job, None
+
+    def done(self, jid):
+        with self.lock:
+            j = self.jobs.get(jid)
+            if not j:
+                return False
+            if not j["done"]:
+                j.update(done=True, done_t=round(time.time(), 3))
+                self.write(f"{jid}.json", json.dumps(j).encode())
+            return True
+
+    def pdf(self, jid):
+        try:
+            return open(os.path.join(self.path, f"{int(jid)}.pdf"), "rb").read() if jid in self.jobs else None
+        except OSError:
+            return None
+
+
+def print_page(ps):
+    def row(j, button):
+        when = time.strftime("%H:%M", time.localtime(j["t"]))
+        cells = [str(j["id"]), when, html.escape(j["teamname"]), html.escape(j["team"]), html.escape(j["location"]),
+                 html.escape(j["original"]), str(j["pages"])]
+        act = f'<a href="/print/{j["id"]}.pdf" target="_blank">Open PDF</a>'
+        if button:
+            act += (f' <form method="post" action="/print/{j["id"]}/done" style="display:inline">'
+                    f'<button>Done</button></form>')
+        return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + f"<td>{act}</td></tr>"
+    head = "<tr><th>#</th><th>Time</th><th>Team</th><th>User</th><th>Seat</th><th>File</th><th>Pages</th><th></th></tr>"
+    jobs = sorted(ps.jobs.values(), key=lambda j: j["id"])
+    new = [j for j in jobs if not j["done"]]
+    done = sorted([j for j in jobs if j["done"]], key=lambda j: -j.get("done_t", 0))[:50]
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
+<title>({len(new)}) ACPC printing</title><style>body{{font-family:sans-serif;margin:2em}}table{{border-collapse:collapse}}
+td,th{{border:1px solid #bbb;padding:4px 8px;text-align:left}}h2{{margin-top:1.5em}}.none{{color:#777}}</style></head>
+<body><h1>ACPC printing</h1><p>Open a job, print it (Ctrl+P), then press Done. Oldest first; the page refreshes
+every 10 seconds.</p><h2>To print: {len(new)}</h2>
+{"<table>" + head + "".join(row(j, True) for j in new) + "</table>" if new else '<p class="none">Nothing to print.</p>'}
+<h2>Printed (the last 50, for reprints)</h2>
+{"<table>" + head + "".join(row(j, False) for j in done) + "</table>" if done else '<p class="none">None yet.</p>'}
+</body></html>"""
+
+
+def make_handler(auth, teams, store, teamlist=None, prints=None):
     """teamlist: {"version", "list", "sig"} (base64 of the files) or None (none loaded, or unsigned)"""
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "acpc-api/2"
@@ -175,10 +323,55 @@ def make_handler(auth, teams, store, teamlist=None):
                 out["event"] = j["event"]
             return out
 
+        def staff(self):
+            """True for the print person (icpcadmin); else asks the browser for the password"""
+            if prints is None:
+                self.err(503, "unavailable", "Printing is not set up.")
+                return False
+            a = self.headers.get("Authorization", "")
+            if a.startswith("Basic "):
+                try:
+                    u, _, p = base64.b64decode(a[6:]).decode().partition(":")
+                except (ValueError, UnicodeDecodeError):
+                    u, p = "", ""
+                if u == STAFF_USER and auth.check(u, p):
+                    return True
+            b = b"Log in as icpcadmin.\n"
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="ACPC printing", charset="UTF-8"')
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return False
+
+        def raw(self, code, ctype, data, extra=()):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in extra:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/v1/health":
                 return self.send(200, {"ok": True})
+            if path in ("/print", "/print/"):
+                if self.staff():
+                    self.raw(200, "text/html; charset=utf-8", print_page(prints).encode())
+                return
+            m = re.fullmatch(r"/print/(\d+)\.pdf", path)
+            if m:
+                if self.staff():
+                    pdf = prints.pdf(int(m.group(1)))
+                    if pdf is None:
+                        return self.err(404, "not_found", "No such job.")
+                    self.raw(200, "application/pdf", pdf,
+                             [("Content-Disposition", f'inline; filename="acpc-print-{int(m.group(1))}.pdf"')])
+                return
             if path == "/v1/teamlist":
                 by = self.user()
                 if not by:
@@ -192,6 +385,20 @@ def make_handler(auth, teams, store, teamlist=None):
 
         def do_POST(self):
             path = self.path.split("?")[0]
+            m = re.fullmatch(r"/print/(\d+)/done", path)
+            if m:
+                self.body(4096)
+                if not self.staff():
+                    return
+                if not prints.done(int(m.group(1))):
+                    return self.err(404, "not_found", "No such job.")
+                self.send_response(303)
+                self.send_header("Location", "/print")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if path == "/v1/print":
+                return self.print_job()
             if path not in ("/v1/boots", "/v1/heartbeats", "/v1/logins"):
                 return self.err(404, "not_found", "No such endpoint.")
             body = self.body(MAX_RECORD)
@@ -224,6 +431,35 @@ def make_handler(auth, teams, store, teamlist=None):
                 reply["teams_version"] = teamlist["version"] if teamlist else "none"
             self.send(201 if new else 200, reply)
 
+        def print_job(self):
+            body = self.body(MAX_PRINT)
+            if body is None:
+                return
+            by = self.user()
+            if not by:
+                return
+            if by != PRINT_USER:
+                return self.err(403, "forbidden", "This key cannot print.")
+            if prints is None:
+                return self.err(503, "unavailable", "Printing is not set up.")
+            try:
+                j = json.loads(body.decode("utf-8"))
+                text = base64.b64decode(j["file"], validate=True).decode("utf-8", "replace")
+                job = {k: str(j.get(k, ""))[:200] for k in ("team", "teamname", "location", "original", "language")}
+            except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+                return self.err(400, "bad_request", "Bad request.")
+            if not job["team"]:
+                return self.err(400, "bad_request", "Bad request.")
+            job["teamname"] = job["teamname"] or job["team"]
+            if not job["location"] and job["team"] in teams:
+                job["location"] = teams[job["team"]].get("location", "")
+            done, refusal = prints.add(job, text)
+            if refusal:
+                self.log_message("print refused for %s: %s", job["team"], refusal)
+                return self.err(403, "page_limit", refusal)
+            self.log_message("print job %d: %s, %s, %d pages", done["id"], job["team"], job["original"], done["pages"])
+            self.send(201, {"ok": True, "id": done["id"], "pages": done["pages"]})
+
         def log_message(self, fmt, *a):
             print(f"{self.client_address[0]} {fmt % a}", flush=True)
 
@@ -252,6 +488,8 @@ def main():
     for o in ("--config", "--htpasswd", "--teams", "--cert", "--key", "--state", "--listen"):
         ap.add_argument(o, required=True)
     ap.add_argument("--teams-sig")
+    ap.add_argument("--print-page-limit", type=int, default=100)
+    ap.add_argument("--print-period", type=int, default=86400)
     a = ap.parse_args()
     cfg = json.load(open(a.config))
     if not cfg.get("pc_key_hash", "").startswith("$2"):
@@ -260,13 +498,19 @@ def main():
         teams = {t["name"]: t for t in json.load(open(a.teams)).get("teams", [])}
     except (OSError, ValueError):
         teams = {}
-    if PC_USER in teams:
-        sys.exit(f"acpc-api: no team may be called {PC_USER}")
+    for reserved in (PC_USER, PRINT_USER, STAFF_USER):
+        if reserved in teams:
+            sys.exit(f"acpc-api: no team may be called {reserved}")
+    printing = cfg.get("print_key_hash", "").startswith("$2") and cfg.get("print_staff_hash", "").startswith("$2")
+    prints = PrintStore(os.path.join(a.state, "print"), a.print_page_limit, a.print_period) if printing else None
     teamlist = load_teamlist(a.teams, a.teams_sig)
     host, port = a.listen.rsplit(":", 1)
     store = Store(os.path.join(a.state, "records.jsonl"))
     srv = http.server.ThreadingHTTPServer((host, int(port)),
-                                          make_handler(Auth(cfg["pc_key_hash"], a.htpasswd), teams, store, teamlist))
+                                          make_handler(Auth(cfg["pc_key_hash"], a.htpasswd,
+                                                            {PRINT_USER: cfg.get("print_key_hash"),
+                                                             STAFF_USER: cfg.get("print_staff_hash")}),
+                                                       teams, store, teamlist, prints))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(a.cert, a.key)
@@ -274,7 +518,7 @@ def main():
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
     srv.daemon_threads = True
     print(f"acpc-api: {len(teams)} teams, list {teamlist['version'] if teamlist else 'none (or unsigned)'}, "
-          f"{store.n} records, listening on https://{a.listen}", flush=True)
+          f"{store.n} records, printing {'on' if prints else 'off'}, listening on https://{a.listen}", flush=True)
     srv.serve_forever()
 
 

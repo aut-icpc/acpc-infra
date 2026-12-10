@@ -4,6 +4,16 @@ acpc_api_listen_address: "{{ ansible_host }}"
 acpc_api_port: 8631
 # Who may reach it (ufw, when active): the contest network (contest_network in inventory/hosts.yml).
 acpc_api_allow_from: "{{ contest_network }}"
+# Printing (docs/control.md, "Printing"; decided 2026-12-10): DOMjudge's acpc-print posts jobs here with the
+# print key (aut-icpc/acpc-pki print-key.vault, vault ID acpc-pki; without that file printing stays off), the
+# print person logs in to /print as icpcadmin with icpcadmin's password (the image's secrets.yml; user's choice,
+# knowing it is also sudo on every contest PC). 100 pages per team per 24 hours.
+acpc_api_print_key_file: "{{ acpc_pki_dir }}/print-key.vault"
+acpc_api_print_page_limit: 100
+acpc_api_print_period: 86400
+# Besides the contest network: the DOMjudge server (it posts the jobs) and the print person's network, which
+# may differ from the contest network (any network: "any").
+acpc_api_print_allow_from: ["{{ hostvars[domjudge_server_host].ansible_host }}"]
 # The PCs' key (pc_report_key), which the image puts on every stick: the image's gitignored
 # ansible/secrets.yml. Only that one key is read from it; the server keeps its bcrypt hash.
 acpc_api_image_secrets_file: "{{ lookup('env', 'ACPC_IMAGE_SECRETS') or (playbook_dir ~ '/../../icpc-image/ansible/secrets.yml') }}"

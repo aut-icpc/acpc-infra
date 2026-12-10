@@ -1,27 +1,34 @@
 #!/usr/bin/python3
-"""acpc-api-setkey CONFIG: the PCs' key on stdin; CONFIG (JSON) becomes {"pc_key_hash": its bcrypt hash}, and
-nothing else (the old server kept the teams' passwords there). Prints "changed" or "unchanged". Role acpc_api."""
+"""acpc-api-setkey CONFIG [FIELD]: a secret on stdin; CONFIG (JSON) keeps its bcrypt hash in FIELD (default
+pc_key_hash, the PCs' key; print_key_hash, DOMjudge's print key; print_staff_hash, icpcadmin's password for the
+print page). Only these hashes stay in CONFIG (the old server kept the teams' passwords there). Prints
+"changed" or "unchanged". Role acpc_api."""
 import json, os, sys
 import bcrypt
 
+FIELDS = {"pc_key_hash": 32, "print_key_hash": 32, "print_staff_hash": 8}   # field: shortest secret
+
 path = sys.argv[1]
+field = sys.argv[2] if len(sys.argv) > 2 else "pc_key_hash"
+if field not in FIELDS:
+    sys.exit(f"unknown field {field}")
 key = sys.stdin.read().strip().encode()
-if len(key) < 32:
-    sys.exit("the PCs' key is shorter than 32 characters")
+if len(key) < FIELDS[field]:
+    sys.exit(f"the secret for {field} is shorter than {FIELDS[field]} characters")
 try:
     cfg = json.load(open(path))
 except (OSError, ValueError):
     cfg = {}
-h = cfg.get("pc_key_hash", "")
-# only the hash stays: the old server's config held the teams' passwords and the key itself
-if h and bcrypt.checkpw(key, h.encode()) and set(cfg) == {"pc_key_hash"}:
+# only the hashes stay: the old server's config held the teams' passwords and the key itself
+kept = {k: v for k, v in cfg.items() if k in FIELDS and isinstance(v, str)}
+h = kept.get(field, "")
+if h and bcrypt.checkpw(key, h.encode()) and kept == cfg:
     print("unchanged")
     sys.exit(0)
 if not (h and bcrypt.checkpw(key, h.encode())):
-    h = bcrypt.hashpw(key, bcrypt.gensalt(10)).decode()
-cfg = {"pc_key_hash": h}
+    kept[field] = bcrypt.hashpw(key, bcrypt.gensalt(10)).decode()
 fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
-    json.dump(cfg, f)
+    json.dump(kept, f)
 os.replace(path + ".new", path)
 print("changed")

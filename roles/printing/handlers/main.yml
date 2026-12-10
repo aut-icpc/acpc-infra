@@ -1,5 +1,0 @@
-- name: Restart CUPS
-  ansible.builtin.systemd_service:
-    name: cups
-    state: restarted
-  when: not ansible_check_mode

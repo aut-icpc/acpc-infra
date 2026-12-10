@@ -49,6 +49,31 @@
   notify: Restart acpc-api
   when: not ansible_check_mode
 
+- name: Look for the print key
+  ansible.builtin.stat:
+    path: "{{ acpc_api_print_key_file }}"
+  delegate_to: localhost
+  become: false
+  register: acpc_api_print_key_stat
+
+- name: Store the print hashes (DOMjudge's print key; icpcadmin's password for the print page)
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/acpc-api-setkey, /etc/acpc-api/config.json, "{{ item.field }}"]
+    stdin: "{{ item.secret }}"
+  loop:
+    - {field: print_key_hash, secret: "{{ lookup('ansible.builtin.unvault', acpc_api_print_key_file) | trim }}"}
+    - {field: print_staff_hash, secret: "{{ acpc_api_image_secrets.icpcadmin_password | default('') }}"}
+  register: acpc_api_print_keys
+  changed_when: acpc_api_print_keys.stdout == 'changed'
+  no_log: true
+  notify: Restart acpc-api
+  when: not ansible_check_mode and acpc_api_print_key_stat.stat.exists
+
+- name: Say that printing is off
+  ansible.builtin.debug:
+    msg: "No {{ acpc_api_print_key_file }}: printing stays off (docs/control.md, \"Printing\", how to make it)."
+  when: not acpc_api_print_key_stat.stat.exists
+
 - name: Start with an empty team list (playbooks/contest-day.yml loads the real one)
   ansible.builtin.copy:
     content: "{{ item.content }}"
@@ -81,6 +106,14 @@
   ansible.builtin.command: "ufw allow from {{ acpc_api_allow_from }} to any port {{ acpc_api_port }} proto tcp"
   register: acpc_api_ufw
   changed_when: "'Rule added' in acpc_api_ufw.stdout"
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Allow DOMjudge's server and the print person through UFW when UFW is active
+  ansible.builtin.command: "ufw allow from {{ item }} to any port {{ acpc_api_port }} proto tcp"
+  loop: "{{ acpc_api_print_allow_from }}"
+  register: acpc_api_ufw_print
+  changed_when: "'Rule added' in acpc_api_ufw_print.stdout"
   failed_when: false
   when: not ansible_check_mode
 

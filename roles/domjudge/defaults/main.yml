@@ -21,13 +21,15 @@ domjudge_tls_ca_file: ""
 # nginx 1.30 (stable), digest resolved from Docker Hub on 2026-12-06.
 domjudge_tls_image: "nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3"
 
-# Printing (docs/control.md, "Printing"): DOMjudge's print_command is acpc-print (role printing's
-# files/acpc-print), bind-mounted read-only into the domserver container, which sends each job held to
-# the CUPS queue on the control VM. Set on every deployment through the API, with auth_methods (xheaders:
-# the contestant image's one-click login with the team's own name and password, sent by the PC's nginx).
+# Printing (docs/control.md, "Printing"; decided 2026-12-10): DOMjudge's print_command is acpc-print (role
+# printing's files/acpc-print), bind-mounted read-only into the domserver container, which posts each job to
+# acpc-api on the control VM with the print key (acpc-pki print-key.vault; without it printing stays off).
+# Set on every deployment through the API, with auth_methods (xheaders: the contestant image's one-click
+# login with the team's own name and password, sent by the PC's nginx).
 domjudge_print_enabled: true
 domjudge_print_dir: /opt/acpc-print
-domjudge_print_uri: "ipp://{{ hostvars[groups['control'][0]].ansible_host }}:631/printers/acpc"
+domjudge_print_url: "https://{{ hostvars[groups['control'][0]].ansible_host }}:8631/v1/print"
+domjudge_print_key_file: "{{ acpc_pki_dir }}/print-key.vault"
 domjudge_auth_methods: [xheaders]
 
 # Registry login before pulling, for private images (GHCR packages start private). Give a username

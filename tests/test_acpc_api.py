@@ -217,3 +217,123 @@ class TeamListTests(ApiTests):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PRINT_KEY = "p" * 40
+STAFF_PW = "staff-pass-123"
+
+
+class PrintTests(unittest.TestCase):
+    """printing (decided 2026-12-10): DOMjudge's acpc-print posts jobs, the print person's page lists them"""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        ht = os.path.join(self.dir, "htpasswd")
+        with open(ht, "w") as f:
+            f.write(f"team01:{bcrypt.hashpw(TOKENS['team01'].encode(), bcrypt.gensalt(4)).decode()}\n")
+        h = lambda s: bcrypt.hashpw(s.encode(), bcrypt.gensalt(4)).decode()
+        auth = api.Auth(h(PC_KEY), ht, {api.PRINT_USER: h(PRINT_KEY), api.STAFF_USER: h(STAFF_PW)})
+        self.prints = api.PrintStore(os.path.join(self.dir, "print"), 100, 86400)
+        store = api.Store(os.path.join(self.dir, "records.jsonl"))
+        self.srv = api.http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                       api.make_handler(auth, TEAMS, store, None, self.prints))
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        shutil.rmtree(self.dir)
+
+    def req(self, method, path, body=None, user=None, secret=None):
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        if user:
+            headers["Authorization"] = basic(user, secret)
+        r = urllib.request.Request(self.base + path, data=body, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                return resp.status, resp.read(), resp.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    def job(self, text, team="team01", user=api.PRINT_USER, secret=PRINT_KEY):
+        body = json.dumps({"file": base64.b64encode(text.encode()).decode(), "original": "a.cpp",
+                           "language": "cpp", "team": team, "teamname": "Team One", "location": ""}).encode()
+        code, out, _ = self.req("POST", "/v1/print", body, user, secret)
+        return code, json.loads(out)
+
+    def test_pdf_layout(self):
+        pdf, pages = api.make_pdf("x\n" * 150 + "(a) \\ b\t" + "y" * 200 + " ف é", lambda n, of: ("Head", f"page {n} of {of}"))
+        self.assertEqual(pages, 3)                       # 150 + 3 wrapped lines over 72 a page
+        self.assertTrue(pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF"))
+        self.assertIn(b"(\\(a\\) \\\\ b", pdf)            # escaped, the tab expanded
+        self.assertIn(b"? \xe9", pdf)                     # outside cp1252: ?; Latin-1 kept
+        self.assertIn(b"/Count 3", pdf)
+        self.assertIn(b"(page 3 of 3)", pdf)
+        xref = int(pdf.rsplit(b"startxref\n", 1)[1].split(b"\n")[0])
+        self.assertTrue(pdf[xref:].startswith(b"xref"))
+        if shutil.which("pdfinfo"):
+            p = os.path.join(self.dir, "t.pdf")
+            open(p, "wb").write(pdf)
+            info = subprocess.run(["pdfinfo", p], capture_output=True, text=True)
+            self.assertRegex(info.stdout, r"Pages:\s+3\n", info.stderr)
+            self.assertIn("A4", info.stdout)
+
+    def test_job_list_and_done(self):
+        code, out = self.job("int main() {}\n")
+        self.assertEqual((code, out["pages"]), (201, 1))
+        code, page, hdr = self.req("GET", "/print")
+        self.assertEqual(code, 401)
+        self.assertIn("Basic", hdr["WWW-Authenticate"])
+        self.assertEqual(self.req("GET", "/print", user="team01", secret=TOKENS["team01"])[0], 401)
+        code, page, _ = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertEqual(code, 200)
+        self.assertIn(b"To print: 1", page)
+        self.assertIn(b"Room 2 / Seat 14", page)          # the seat from the team list when DOMjudge has none
+        code, pdf, hdr = self.req("GET", f"/print/{out['id']}.pdf", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertEqual((code, hdr["Content-Type"]), (200, "application/pdf"))
+        self.assertIn(b"(Team One \\(team01\\), seat Room 2 / Seat 14: a.cpp)", pdf)
+        code, _, _ = self.req("POST", f"/print/{out['id']}/done", b"", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertIn(code, (200, 303))
+        page = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)[1]
+        self.assertIn(b"To print: 0", page)
+        self.assertIn(b"Open PDF", page)                  # kept for reprints
+
+    def test_only_domjudges_key_prints(self):
+        self.assertEqual(self.job("x", user="team01", secret=TOKENS["team01"])[0], 403)
+        self.assertEqual(self.job("x", user=api.STAFF_USER, secret=STAFF_PW)[0], 403)
+        self.assertEqual(self.job("x", secret="wrong")[0], 401)
+
+    def test_page_limit_per_team(self):
+        code, out = self.job("x\n" * (72 * 60))          # 60 pages
+        self.assertEqual((code, out["pages"]), (201, 60))
+        code, out = self.job("x\n" * (72 * 41))          # 41 more would pass 100
+        self.assertEqual((code, out["error"]), (403, "page_limit"))
+        self.assertIn("60 of 100", out["message"])
+        self.assertEqual(self.job("x\n" * (72 * 40))[0], 201)   # exactly 100
+        self.assertEqual(self.job("x", team="team02")[0], 201)  # another team's own budget
+
+    def test_jobs_survive_a_restart(self):
+        self.job("one")
+        again = api.PrintStore(os.path.join(self.dir, "print"), 100, 86400)
+        self.assertEqual([j["original"] for j in again.jobs.values()], ["a.cpp"])
+
+
+class PrintCommandTests(unittest.TestCase):
+    """role printing's acpc-print (in DOMjudge's container) against the server, over HTTPS skipped: HTTP here"""
+
+    def test_print_command_reports_refusal(self):
+        mod = load(ROOT / "roles/printing/files/acpc-print", "acpc_print")
+        d = tempfile.mkdtemp()
+        try:
+            src = os.path.join(d, "a.cpp")
+            open(src, "w").write("int main() {}\n")
+            # an unreachable server: the team gets one line and a failure exit
+            mod.HERE = d
+            json.dump({"url": "https://127.0.0.1:9/v1/print", "key": PRINT_KEY}, open(os.path.join(d, "acpc-print.conf"), "w"))
+            if not (ROOT.parent / "acpc-pki/ca.crt").exists():
+                self.skipTest("acpc-pki's ca.crt not next to this repository")
+            shutil.copy(ROOT.parent / "acpc-pki/ca.crt", os.path.join(d, "ca.crt"))
+            self.assertEqual(mod.main([src, "a.cpp", "cpp", "team01", "Team One", ""]), 1)
+        finally:
+            shutil.rmtree(d)

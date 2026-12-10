@@ -61,5 +61,5 @@
 - name: Deploy DOMjudge services
   ansible.builtin.import_playbook: domjudge.yml
 
-- name: Set up the control VM (stand-in S3 and print servers)
+- name: Set up the control VM (backups, ACPC's API, printing)
   ansible.builtin.import_playbook: control.yml

@@ -1,11 +1,13 @@
 # Managed by Ansible (role acpc_api).
 [Unit]
-Description=ACPC API server for the contest PCs (boot, login and heartbeat records)
+Description=ACPC API server for the contest PCs (boot, login and heartbeat records) and printing
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/sbin/acpc-api --config ${CREDENTIALS_DIRECTORY}/config --htpasswd ${CREDENTIALS_DIRECTORY}/htpasswd --teams ${CREDENTIALS_DIRECTORY}/teams --teams-sig ${CREDENTIALS_DIRECTORY}/teams-sig --cert ${CREDENTIALS_DIRECTORY}/cert --key ${CREDENTIALS_DIRECTORY}/key --state ${STATE_DIRECTORY} --listen {{ acpc_api_listen_address }}:{{ acpc_api_port }}
+ExecStart=/usr/local/sbin/acpc-api --config ${CREDENTIALS_DIRECTORY}/config --htpasswd ${CREDENTIALS_DIRECTORY}/htpasswd --teams ${CREDENTIALS_DIRECTORY}/teams --teams-sig ${CREDENTIALS_DIRECTORY}/teams-sig --cert ${CREDENTIALS_DIRECTORY}/cert --key ${CREDENTIALS_DIRECTORY}/key --state ${STATE_DIRECTORY} --listen {{ acpc_api_listen_address }}:{{ acpc_api_port }} --print-page-limit {{ acpc_api_print_page_limit }} --print-period {{ acpc_api_print_period }}
+# the print page's times
+Environment=TZ=Asia/Tehran
 LoadCredential=config:/etc/acpc-api/config.json
 LoadCredential=teams:/etc/acpc-api/teams.json
 LoadCredential=teams-sig:/etc/acpc-api/teams.json.sig
@@ -26,7 +28,7 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-MemoryMax=256M
+MemoryMax=512M
 
 [Install]
 WantedBy=multi-user.target

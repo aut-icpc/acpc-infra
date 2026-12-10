@@ -1,8 +1,8 @@
 # The control VM (vm.acm5): backups, printing, ACPC's API server
 
 Since 2026-12-08 (the contestant image's `TODO.md` items 2-5): restic's rest-server for the teams' backups,
-a CUPS queue that holds every print job for staff, and ACPC's API server for the PCs' records, all over
-HTTPS or IPP with vm.acm5's certificate from ACPC's CA (aut-icpc/acpc-pki `control.crt`:
+ACPC's API server for the PCs' records and the print job list, all over
+HTTPS with vm.acm5's certificate from ACPC's CA (aut-icpc/acpc-pki `control.crt`:
 `backup.acpc.internal`, `api.acpc.internal` and the VM's address). **Deployed 2026-12-09**; the first
 run removed the stand-in S3 server (SeaweedFS) and the stand-in print queues.
 
@@ -75,29 +75,40 @@ prune their teams' repositories.
 * To test first: `tests/restic-full-test.sh` in the image's repository (restic against a full server, in
   podman). Then a load test (every team backing up every 2 minutes).
 
-## Printing: a held CUPS queue (role `printing`)
+## Printing: a job list for the print person (role `acpc_api`)
 
-**To be redone** (2026-12-10): the printer is not on the university network, so this queue can never
-reach it (`print_device_uri` below cannot work); a staff member prints the teams' files by hand from his
-own PC. Proposal in README item 7 (not decided). Until then the queue below is what is deployed: it writes
-PDFs to `/var/spool/cups-pdf` here.
+The printer is on no network (it has wifi, but is not on the university's), so no server can send it
+anything: **a person prints by hand** from a PC on the network that the printer is attached to (decided
+2026-12-10; the held CUPS queue of 2026-12-08 assumed a reachable printer and is removed by role `printing`).
 
-Teams print from DOMjudge's team page or with the image's `printfile` (DOMjudge's API,
-`POST /api/v4/printing/team`). DOMjudge's `print_command` (set by role `domjudge` through the API) is
-`acpc-print` (`roles/printing/files/acpc-print`, bind-mounted read-only into the domserver container at
-`/opt/acpc-print`): it lays the file out with `enscript` (team, seat, file name, page numbers on every
-page) and sends it over IPP to this VM's queue `acpc` **as the team** and **held**. The team sees
-DOMjudge's message: queued, how many pages.
+1. Teams print as before: the team page's Print tab, or the contestant image's `printfile` (DOMjudge's API,
+   `POST /api/v4/printing/team`).
+2. DOMjudge's `print_command` is `acpc-print` (`roles/printing/files/acpc-print`, bind-mounted read-only into
+   the domserver container at `/opt/acpc-print`, with `acpc-print.conf` and ACPC's CA): it posts the file to
+   acpc-api on this VM (`POST /v1/print`, HTTPS, user `acpc-print` with the print key). acpc-api lays it out
+   as an A4 PDF (Courier, the team, its seat, the file, the time and "page X of Y" on every page; characters
+   outside Latin-1 print as "?"), checks the team's page limit and keeps it in `/var/lib/acpc-api/print/`
+   (`/var/lib/private/acpc-api/print/` on disk). The team sees DOMjudge's message: queued, how many pages, or
+   why not.
+3. **The print person** opens `https://<acm5>:8631/print` in a browser and logs in as `icpcadmin` with
+   icpcadmin's password (the user's choice: the same password is sudo on every contest PC). The browser warns
+   about the certificate (ACPC's CA is not in it; clicking through is the user's choice, 2026-12-10). The
+   page lists new jobs oldest first (team, seat, file, pages) and refreshes every 10 seconds: open a job's
+   PDF, print it (Ctrl+P), press Done. Done jobs stay listed (the last 50) for reprints.
 
-* **Staff:** `ssh -L 6631:localhost:631 vm.acm5`, then `http://localhost:6631/jobs/`: every job waits with
-  the team, seat and file in its name; release it to print, or cancel it (CUPS asks for a staff account's
-  password: users in `print_staff_users`, group `lpadmin`). CUPS shows a job's name and pages, not its
-  content.
-* **Page limits per team:** CUPS quotas on the queue, `print_page_limit` pages per `print_quota_period`
-  (100 a day), counted per team because the job's user is the team.
-* **The printer:** `print_device_uri`; until the real one is known the queue writes PDF files to
-  `/var/spool/cups-pdf` here.
-* Only DOMjudge's server may send jobs (cupsd's `Allow from`, UFW).
+* **Page limit:** 100 pages per team in any 24 hours (`acpc_api_print_page_limit`, `acpc_api_print_period`),
+  counted by acpc-api; a job that would pass it is refused whole and the team is told how many pages it has
+  used.
+* **The print key** (`acpc-pki/print-key.vault`, vault ID `acpc-pki`): a random secret only DOMjudge's
+  `acpc-print` and acpc-api's bcrypt hash know. Without the file both roles leave printing off. Make it once:
+
+  ```sh
+  cd ../acpc-pki && head -c 32 /dev/urandom | base64 | tr -d '\n' > /tmp/k && \
+    ansible-vault encrypt --vault-id acpc-pki@/tmp/acpc-pki-pass --output print-key.vault /tmp/k && rm /tmp/k
+  ```
+* **Who reaches it:** the contest network, the DOMjudge server and `acpc_api_print_allow_from` (UFW, when
+  active); the print PC's network if it differs.
+* Tests: `tests/test_acpc_api.py` (`PrintTests`: the PDF, the page, the limit, who may print).
 
 ## API server: boot, login and heartbeat records (role `acpc_api`)
 
