@@ -104,6 +104,19 @@ Small:
     listening port on 70 PCs (attack surface; the image's firewall would have to let vm.acm5 in on it), 70
     scrape targets, a change to the image. Recommended: (b), only if a contest-day question needs it (e.g. "was
     the PC that crashed out of memory?"); the logs on the stick already answer most of it afterwards.
+15c. **TODO (asked 2026-12-10, not designed): Grafana and the print job list behind a VPN** that staff reach with an
+    Xray client (v2rayN, v2rayNG, Nekoray...), so neither page is reachable from the contest or university network at
+    all, only their passwords stand in the way today. Sketch: an Xray server on vm.acm5 (Xray-core from its GitHub
+    release, pinned by sha256 like rest-server) with one inbound (e.g. VLESS over TLS with vm.acm5's certificate
+    from ACPC's CA, or Shadowsocks), one client entry per staff member, its outbound allowed only to vm.acm5's own
+    Grafana and print page; Grafana and the print page then listen on 127.0.0.1 only. Things to settle first:
+    - the print page shares acpc-api's port 8631 with the PCs' API, which must stay reachable from the contest
+      network: move `/print` to a second listener on 127.0.0.1 (a small change in acpc-api) rather than firewall it;
+    - **decide:** the protocol (VLESS/TLS, Trojan, Shadowsocks; or a WireGuard server, which Xray clients can also
+      reach through their WireGuard outbound) and how staff get their client config (a QR code per person);
+    - the print person's PC needs the client too (its OS is unknown): with the VPN the print page is no longer
+      "a browser is enough".
+    Costs: one more service and port on vm.acm5, a client on every staff device, config to hand out and revoke.
 16. When all is done: `deployment_stage: contest`.
 
 Notes for running it: **AUT's portal keeps only about three devices of one account online, and the account
