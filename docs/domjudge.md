@@ -155,6 +155,21 @@ package list, which showed neither gcc 14's use nor PyPy's.
   Kotlin: ICPC's World Finals judge on machines running ICPC's own image, and DOMjudge's World Finals
   setup copies ICPC's kotlinc into the submission environment. The workflow does the same, with PyPy too.
 
+**ICPC's published flags differ, and are not used** (decided 2026-12-10): the World Finals web page
+(icpc.global/worldfinals/programming-environment, 2026-07-28, "cloned from 49th WF Baku") and the Technical
+Notes inside the 2026 image (the ICPC NAC 2025 file) give gcc 13.2 with `gnu11`/`gnu++20`, PyPy 7.3.15 and
+OpenJDK 21.0.4. The image's own scripts (dated 2026-07-13) say gcc-14 with `gnu23`/`gnu++23` and PyPy
+7.3.18, and the image's packages are gcc 13.3.0 and OpenJDK 21.0.8, so the published numbers are a stale
+copy. What teams test with must be what judges: the scripts win. (`9.0.2-acpc.2` had followed the published
+flags.) The WF judge's own configuration (PC^2) is not published.
+
+Differences from the image's scripts, both DOMjudge's and both kept: Java's and Kotlin's heap is the memory
+limit minus 128 MiB (the scripts: a fixed 1920m, the same at a 2 GiB limit; it scales with other limits),
+and C/C++ run with an unlimited stack inside the memory limit (runguard always sets it; the scripts: 2 GiB,
+the same up to a 2 GiB limit). Pragmas (`#pragma GCC optimize/target`) cannot be turned off by a flag; the
+contestant image's Technical Notes tell teams not to use them (ICPC's wording), and a run error from an
+instruction the judging CPU lacks is the team's.
+
 The contestant image follows the same 2026 image since 2026-12-06 (built from the same snapshot), so teams
 and judge compile with the same versions and flags.
 
