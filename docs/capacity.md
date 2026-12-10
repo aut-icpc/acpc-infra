@@ -197,6 +197,20 @@ solution near 1 s on every test is rare.
 | vm.acm5 (backups, API) | as is | as is | load-tested 2026-12-09: 70 teams at once, no failure |
 | Network | lab ports 10/100 | as is | submissions are KB; 70 problem PDFs at the start ≈ 70 MB |
 
+### The proposal for the hosts (2026-12-10)
+
+The VMs run on four VMware ESXi 7.0.3 servers with vSAN on hard disks: three DL380 Gen9 (one with 2x E5-2690 v4,
+28 cores; two with 2x E5-2687W v4, 24 cores each) and one DL380 Gen10 (2x Gold 6148, 40 cores). **One judgehost
+per Gen9 server, each 8 vCPU (6 judging + 2 housekeeping) and 16 GB**, Latency Sensitivity High with all CPU
+and memory reserved (each vCPU gets a physical core of its own, its hyperthread left idle): **18
+judgedaemons**, one CPU family, no AVX-512. A server lost leaves 12 (meets the design point with R2). The
+DOMserver (8 vCPU, 16 GB, 80 GB disk) and vm.acm5 stay on the Gen10 server; DOMjudge does not move to vm.acm5.
+The step-by-step guide for the university's IT staff is kept outside this repository. Fallbacks: 6 vCPU and
+12 GB per judgehost if a server lacks 8 free cores (15 daemons); two 4-vCPU judgehosts per server if 6 daemons
+in one VM show lock contention in R10. **vSAN on hard disks** puts every test result's database write and every
+judging's files on slow storage: judging directories on tmpfs (the 16 GB) and MariaDB's
+`innodb_flush_log_at_trx_commit=2` (loses up to 1 s of writes if acm1 crashes), both to be measured in R10.
+
 ## 6. Recommendations, each with its cost
 
 | # | What | Gain | Cost / risk |
