@@ -239,20 +239,12 @@
       no_log: true
       when: domjudge_component == 'server' and domjudge_admin_login.status | default(200) == 401
 
-    # Printing and the login methods (docs/control.md, "Printing"; the contestant image's xheaders login)
-    - name: Set print_command and auth_methods
-      ansible.builtin.uri:
-        url: "{{ domjudge_base_url }}api/v4/config"
-        method: PUT
-        url_username: admin
-        url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
-        force_basic_auth: true
-        body_format: json
-        body:
+    - name: Configure parallel judging, printing and login methods
+      ansible.builtin.include_tasks: configuration.yml
+      vars:
+        domjudge_extra_settings:
           print_command: "{{ (domjudge_print_dir ~ '/acpc-print [file] [original] [language] [username] [teamname] [location]') if (domjudge_print_enabled and domjudge_print_key_file is file) else '' }}"
           auth_methods: "{{ domjudge_auth_methods }}"
-        status_code: 200
-      no_log: true
       when: domjudge_component == 'server' and domjudge_admin_password_file is file
 
     - name: Make or update the read-only metrics account for Prometheus
@@ -274,6 +266,10 @@
       no_log: true
       when: domjudge_component == 'server' and domjudge_admin_password_file is file and domjudge_metrics_password_file is file
 
+    - name: Build or verify the C++ precompiled header after container creation
+      ansible.builtin.include_tasks: pch.yml
+      when: domjudge_component == 'judgehost'
+
     - name: Collect deployed compiler and compile-script versions
       ansible.builtin.command:
         argv: ['{{ domjudge_directory }}/versions.sh', '{{ domjudge_project_name }}', '{{ domjudge_component }}']
@@ -281,7 +277,7 @@
       register: domjudge_versions
       changed_when: false
 
-    - name: Verify each worker registered with the DOMserver
+    - name: Verify each worker has recently polled the DOMserver
       ansible.builtin.uri:
         url: "{{ domjudge_base_url }}api/v4/judgehosts?hostname={{ inventory_hostname | replace('.', '-') }}-judge-{{ item }}"
         url_username: "{{ domjudge_judgehost_username }}"
@@ -292,7 +288,9 @@
       register: domjudge_registered_worker
       until: >-
         domjudge_registered_worker.status | default(0) == 200 and
-        domjudge_registered_worker.json | default([]) | length == 1
+        domjudge_registered_worker.json | default([]) | length == 1 and
+        domjudge_registered_worker.json[0].polltime is not none and
+        now().strftime('%s') | int - domjudge_registered_worker.json[0].polltime | float < 60
       retries: 12
       delay: 5
       loop: "{{ domjudge_daemon_ids }}"

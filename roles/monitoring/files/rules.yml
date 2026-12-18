@@ -8,20 +8,30 @@ groups:
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "{{ $labels.job }} on {{ $labels.vm }} does not answer"}
+      - alert: JudgeMetricsMissing
+        expr: absent(acpc_judge_sample_seconds) or time() - acpc_judge_sample_seconds > 45
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "DOMjudge queue and worker metrics are missing or stale"}
+      - alert: JudgehostSilent
+        expr: time() - acpc_judge_last_poll_seconds > 60
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "{{ $labels.worker }} is missing, disabled or has stopped polling"}
       - alert: JudgingStalled
-        expr: sum(domjudge_submissions_queued) > 0 and sum(domjudge_submissions_judging) == 0
+        expr: sum(acpc_judge_queued) > 0 and sum(acpc_judge_active) == 0
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "Submissions are queued but nothing is judging: are the judgehosts up?"}
       - alert: JudgeQueueLong
         # docs/capacity.md: the rush SLO is a queue wait p95 <= 30 s; at ~10-20 s a judging, a queue longer
         # than the daemons can clear in 30 s breaks it
-        expr: sum(domjudge_submissions_queued) > 12
+        expr: sum(acpc_judge_queued) > 12
         for: 1m
         labels: {severity: warning}
         annotations: {summary: "{{ $value }} submissions waiting for a judgehost (SLO: wait p95 <= 30 s)"}
       - alert: JudgeQueueBreach
-        expr: sum(domjudge_submissions_queued) > 30
+        expr: sum(acpc_judge_queued) > 30
         for: 1m
         labels: {severity: critical}
         annotations: {summary: "{{ $value }} submissions waiting: verdicts take minutes (docs/capacity.md, R9 runbook)"}

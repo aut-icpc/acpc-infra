@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Monte-Carlo discrete-event model of DOMjudge judging during the opening rush.
 
-c judgedaemons (one per isolated CPU), FIFO queue (DOMjudge judges in submit order), lazy evaluation,
+c judgedaemons (one per isolated CPU), FIFO approximation (see rush_audit.py for team priority), lazy evaluation,
 feedback: a non-AC verdict makes the team resubmit after a think time, so slow verdicts delay retries.
 Service time per judging = pickup + per-judging overhead + compile + per-test (overhead + run) [+ cold start].
 Measured inputs (build VM, same gcc-14/OpenJDK 21.0.8/kotlinc 1.9.24/PyPy 7.3.18, scaled by the judgehost

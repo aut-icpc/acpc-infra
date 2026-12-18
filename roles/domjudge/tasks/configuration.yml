@@ -1,0 +1,56 @@
+- name: Require the DOMjudge admin vault
+  ansible.builtin.assert:
+    that: domjudge_admin_password_file is file
+    fail_msg: Provide domjudge-admin.vault from acpc-pki to configure the running DOMserver.
+
+- name: Manage DOMserver settings
+  vars:
+    domjudge_settings: >-
+      {{ (domjudge_extra_settings | default({})) |
+         combine({'enable_parallel_judging': domjudge_enable_parallel_judging | bool}) }}
+  module_defaults:
+    ansible.builtin.uri:
+      url: "{{ domjudge_base_url }}api/v4/config"
+      url_username: admin
+      url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+      force_basic_auth: true
+      status_code: 200
+  block:
+    - name: Read current DOMserver settings
+      ansible.builtin.uri:
+        method: GET
+      register: domjudge_current
+      check_mode: false
+      no_log: true
+
+    - name: Check that the admin API returned private settings
+      ansible.builtin.assert:
+        that:
+          - domjudge_current.json.enable_parallel_judging is defined
+          - domjudge_current.json.auth_methods is defined
+
+    - name: Preview parallel judging on the running DOMserver
+      ansible.builtin.debug:
+        msg: "Parallel judging {{ domjudge_current.json.enable_parallel_judging | bool }} → {{ domjudge_enable_parallel_judging | bool }}"
+      changed_when: (domjudge_current.json.enable_parallel_judging | bool) != (domjudge_enable_parallel_judging | bool)
+      when: ansible_check_mode
+
+    # DOMjudge 9.0.2 saveChanges treats omitted checkboxes and auth_methods as
+    # unchecked. Defaults are JSON booleans, persisted checkboxes are 0 or 1.
+    - name: Update settings and verify the configuration returned by DOMjudge
+      ansible.builtin.uri:
+        method: PUT
+        body_format: json
+        body: >-
+          {{ domjudge_current.json | dict2items |
+             selectattr('value', 'in', [true, false, 1, 0]) | items2dict |
+             combine({'auth_methods': domjudge_current.json.auth_methods}, domjudge_settings) }}
+      register: domjudge_updated
+      no_log: true
+      changed_when: true
+      failed_when: >-
+        domjudge_updated.status != 200 or
+        domjudge_updated.json | combine(domjudge_settings) != domjudge_updated.json
+      when:
+        - not ansible_check_mode
+        - domjudge_current.json | combine(domjudge_settings) != domjudge_current.json

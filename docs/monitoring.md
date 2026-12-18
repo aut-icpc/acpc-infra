@@ -62,3 +62,31 @@ reach Grafana when UFW is active: `monitoring_grafana_allow_from` (staff's netwo
 - rest-server's own `--prometheus` endpoint: it would show team names and their byte counts to anyone on the
   contest network who reaches port 8443; the textfile metrics give the use that matters (per-team fullness).
 - MariaDB's exporter, container metrics (cAdvisor), Alertmanager: add when needed.
+
+## All-team judging metrics and missing judgehosts (deployed 2026-12-13)
+
+DOMjudge's visible-team submission gauges excluded our hidden demo team's submissions. The
+dashboard and queue alerts now use a read-only snapshot of the live DOMjudge 9 queue on acm1.
+The collector runs every ten seconds via `acpc-judge-metrics.timer`. It reads `queuetask` and
+`judgehost` using the existing application account inside the database container and publishes
+only counts, expected worker names and timestamps through node_exporter. There is no new listener.
+Ansible derives expected workers from the inventory. Rerun after changing worker counts.
+
+- `acpc_judge_queued` counts waiting judgings and `acpc_judge_active` counts started ones still in
+  the queue. The original `domjudge_queuetasks` includes both and remains a useful cross-check.
+  Metrics come from separate samples, so brief differences are expected.
+- `JudgehostSilent` fires per inventory worker with a poll older than 60 seconds for 30 seconds.
+  Disabled and missing registrations count as silent. `JudgeMetricsMissing` detects a missing
+  or stale sample (older than 45 seconds for 30 seconds). Allow for the 15-second scrape interval.
+- The Grafana overview shows reporting and expected counts. Inspect
+  `time() - acpc_judge_last_poll_seconds` by worker. For a stale collector check
+  `systemctl status acpc-judge-metrics.timer` and `journalctl -u acpc-judge-metrics` on acm1.
+  For a silent worker see [judgehost recovery](domjudge.md#recover-a-silent-judgehost).
+
+For an existing deployment with node_exporter, MariaDB and monitoring installed, update only these
+metrics, alerts and dashboard. Run from the repository root with your usual Vault options.
+
+```sh
+ansible-playbook playbooks/monitoring.yml --limit vm.acm1:vm.acm5 --tags judge_metrics --ask-become-pass --check --diff
+ansible-playbook playbooks/monitoring.yml --limit vm.acm1:vm.acm5 --tags judge_metrics --ask-become-pass
+```

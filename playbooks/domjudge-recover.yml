@@ -1,0 +1,15 @@
+# Use on an idle judgehost. Keep the deployed images and configuration.
+- name: Restart only stale judgehost containers
+  hosts: domjudge_judgehosts
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Recover each stale worker
+      ansible.builtin.import_role:
+        name: domjudge
+        tasks_from: recover

@@ -1,11 +1,10 @@
-# What these servers are for right now. "test": a first deployment so the contestant image can be
-# tested against real servers. DOMjudge is not stress-tested, vm.acm5 not load-tested
-# (README "Status"). Every playbook prints a warning while this is not "contest".
+# Every deployment playbook using stage-warning.yml displays this status.
 deployment_stage: test
 deployment_stage_note: >-
-  TEST DEPLOYMENT, NOT FINAL. DOMjudge runs but has not been load- or stress-tested, and no contest
-  checks have been done; vm.acm5's backup server is not load-tested and its printer writes PDF files. Do not use for a
-  contest. See README "Status".
+  TEST DEPLOYMENT, NOT FINAL. Bounded demo replays and backup load tests have passed.
+  Full reapply pending on vm.acm1–5 after the DOMjudge image release and digest updates.
+  Run site.yml and monitoring.yml. See docs/domjudge.md under Full VM reapply.
+  The full opening rush, real contest data and contest checks are still pending. See README.
 
 # ACPC's PKI (the private repository aut-icpc/acpc-pki: CA, the judge's and vm.acm5's certificates, keys
 # vault-encrypted with vault ID acpc-pki): check it out next to this repository, or point ACPC_PKI_DIR at it.

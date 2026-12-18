@@ -26,7 +26,9 @@ are built from our fork, [aut-icpc/domjudge-2026](https://github.com/aut-icpc/do
   `inventory/group_vars/domjudge.yml`. Images are pinned by digest, so every judgehost runs the same
   compilers.
 
-Current: `9.0.2-acpc.3` (run 47659155800, 2026-12-06): 9.0.2 with the World Finals 2026 languages as in ICPC's 2026 image (below; `acpc.2`, run 47528606617: gcc 13 with gnu11/gnu++20 and PyPy 3.9, from the published package list). **Not deployed yet**: the existing database keeps its C and C++ compile scripts (DOMjudge creates default executables only when they are missing), so a deployment needs a fresh database or the two scripts replaced in the jury interface.
+Inventory pins `9.0.2-acpc.3` (run 47659155800, 2026-12-06), which introduced the World Finals
+2026 toolchain. The last verified deployment used `acpc.2` (run 47528606617, GCC 13 with
+GNU C11/C++20 and PyPy 3.9). See [Full VM reapply](#full-vm-reapply) for the pending release.
 Compressed sizes: domserver 174 MiB, judgehost 879 MiB (794 MiB before Kotlin), MariaDB 10.11 (pinned
 by digest) about 100 MiB: about 2.9 GiB to download for acm1-4 together. The build's check step
 printed: gcc/g++ 13.3.0-6ubuntu2~24.04, OpenJDK 21.0.8, PyPy 7.3.15, kotlinc-jvm 1.9.24, and the
@@ -61,7 +63,8 @@ E5-2690 v4 (2.6 GHz), acm1 and acm5 on Xeon Gold 6148 (2.4 GHz). By base clock a
 single-thread probe on 2026-12-10 put it level with acm2 and acm3 (within 3%; both turbo to 3.5 GHz) and the
 Gold 6148 about 9% faster ([capacity.md](capacity.md)). Confirm with the jury's solutions timed on every
 judgehost before the contest; never judge on the Gold 6148 (it also has AVX-512, the others not). Planned:
-one 8-vCPU judgehost per E5 v4 server, 18 judgedaemons (capacity.md, "The proposal for the hosts").
+one 8-vCPU judgehost per E5 v4 server. Rehearse 12 judgedaemons for the shuffled set and
+18 for overlapping easy problems. See the [capacity rehearsal plan](judgehost-replay.md#campus-rehearsal).
 
 ## What the deployment does
 
@@ -207,24 +210,39 @@ sudo ./versions.sh acm-domjudge judgehost   # on acm2-4
 sudo ./versions.sh acm-domjudge server      # on acm1
 ```
 
-## Next deployment: the World Finals 2026 judge (decided 2026-12-06)
+## Full VM reapply
 
-Not done yet (user, 2026-12-06: the images download about 3 GB through the AUT portal): images
-`9.0.2-acpc.3` (pinned in `inventory/group_vars/domjudge.yml`), on a **fresh database** (user, 2026-12-06:
-the current one holds only test data, and DOMjudge keeps a database's compile scripts, so only a new one
-gets gcc-14 / gnu23 / gnu++23), with the admin password from acpc-pki. In order:
+**Pending on vm.acm1–5 as of 2026-12-15.** The remote `acpc-2026` branch in
+`aut-icpc/domjudge-2026` points to `477e683e`. Its latest release tag,
+`9.0.2-acpc.3`, points to `80998edb`. The untagged commit adds a 10-second team-page
+refresh to the DOMserver and builds the C++ precompiled header into the judgehost image.
+[Parallel judging](#parallel-judging) is a separate API setting that Ansible can apply
+to the existing server.
 
-1. Log the VMs in to the AUT portal, two at a time (`./run --workflow aut-internet-login.yml`).
-2. Back up the current database: `playbooks/domjudge-backup.yml` (to `backups/`, git-ignored).
-3. On acm1, remove the database:
-   `cd /opt/domjudge-compose && sudo docker compose down && sudo docker volume rm acm-domjudge_mariadb_data`.
-4. Deploy: `playbooks/domjudge.yml` with `--vault-id acpc-pki@...` next to your own vault. The DOMserver
-   creates the database with the new defaults; the role sets the admin password from acpc-pki
-   (`domjudge-admin.vault`) and checks it.
-5. `playbooks/domjudge-smoke.yml` (also needs `--vault-id acpc-pki@...`): all five languages AC, now with
-   the C23, C++23 and Python 3.10+ checks. `versions.txt` on acm2-4 shows gcc-14 and PyPy 7.3.18.
-6. For the contestant image's stick test: a test team `team01` again (API, as on 2026-12-05), removed
-   after the lab test (README "Remaining work", item 1).
+1. **Release both images.** Recheck the remote tags before publishing. The next available
+   tag at this check was `9.0.2-acpc.4` for `477e683e`. Pushing the tag triggers
+   `acpc-images.yml`. Wait for both images to publish, then update `domjudge_image_tag`,
+   `domjudge_domserver_image` and `domjudge_judgehost_image` together in
+   `inventory/group_vars/domjudge.yml` using the **Docker Hub** digests from the run summary.
+   Compose uses `--pull missing`. Reapplying unchanged pins will keep selecting acpc.3.
+2. **Prepare the VMs.** Arrange [image downloads](#network) on acm1–4, using the AUT
+   portal on at most two VMs at a time and logging out after each batch. Run
+   `playbooks/domjudge-backup.yml` and verify the backup before the upgrade.
+   DOMjudge retains existing database compile scripts. The December 6 plan called for a
+   fresh demo database. Treat any reset as a separate destructive operation and confirm
+   the data is still disposable first. If retaining the database, update the C and C++
+   compile scripts in the jury interface for GCC 14 and GNU C23/C++23.
+3. **Reapply all five VMs.** Preview each playbook with `--check --diff` before applying,
+   using the usual inventory credentials and `--vault-id acpc-pki@prompt`.
+   Run `playbooks/site.yml` for the base configuration, DOMserver, judgehosts and control
+   services. Then run `playbooks/monitoring.yml` separately. It is not imported by
+   `site.yml`. The current inventory still configures two judgedaemons per judgehost.
+4. **Verify before clearing the pending status.** Check the running image digests, the
+   10-second team-page refresh, parallel judging, worker poll ages and precompiled header
+   checks. Confirm GCC 14 and PyPy 7.3.18 in the worker version manifests. Run
+   `playbooks/domjudge-smoke.yml` against the demo for all five languages and verify
+   the monitoring targets and alerts. Update the README and `deployment_stage_note`
+   with what actually ran. Keep the test stage until the remaining contest checks pass.
 
 ## Preview and deployment
 
@@ -246,6 +264,31 @@ the registry are reachable. The unit tests render the Compose files and validate
 
 The playbook deploys acm1 first, then the judgehosts one at a time. `--limit vm.acm2` still reads
 the judgehost credential from acm1 (read-only); acm1 must be deployed already.
+
+## Parallel judging
+
+The role defaults to `domjudge_enable_parallel_judging: true`. Idle judgedaemons can
+share the remaining test cases of an active submission when no unstarted submissions
+are waiting. The number of daemons and CPU assignments stay unchanged.
+
+On a running DOMserver, preview and apply only this setting with the existing admin
+password in `acpc-pki/domjudge-admin.vault`. The playbook targets the DOMserver group,
+reads the admin API, skips unchanged settings and checks the response after writing.
+It does not pull images or restart services.
+
+```sh
+.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --vault-id acpc-pki@prompt --check --diff
+.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --vault-id acpc-pki@prompt
+```
+
+For a sequential comparison or rollback, append `-e domjudge_enable_parallel_judging=false`.
+Set the variable in inventory to keep that override across deployments.
+
+The full server deployment manages this option alongside printing and login methods
+when the admin vault is present. DOMjudge 9.0.2 clears omitted checkboxes and login
+methods on a configuration PUT. Both paths preserve the current values of those
+fields unless explicitly managed. Review any settings cleared by earlier deployments
+in the jury interface. The role cannot infer their earlier values.
 
 ## HTTPS
 
@@ -392,3 +435,45 @@ belongs to. `sudo docker compose restart` keeps all data; `docker compose down` 
 volumes. Never use `down --volumes`: it deletes the contest data and the credentials. If a
 deployment fails, fix the cause in Ansible and run it again; generated passwords are kept and
 `compose up` converges the existing project.
+
+## Recover a silent judgehost
+
+A container can be healthy according to Docker while its PHP process waits on a stale connection.
+On 2026-12-13 both acm4 workers had stopped polling for seven days. The VMs, containers and fresh
+API requests were healthy. The [incident investigation](acm4-incident.md) points to a network service restart
+during unattended upgrades. The deployed judgedaemon has
+no explicit overall cURL timeout. A process check alone cannot establish progress.
+
+Inspect the queue and poll ages first. On an idle VM with no in-progress judging, preview and
+restart only registered, enabled workers with a poll age above 120 seconds. Always specify the
+affected host. This uses the installed containers and existing credentials. It waits for a new
+server-side poll after each restart. No image pull or automatic restarts during judging.
+
+```sh
+ansible-playbook playbooks/domjudge-recover.yml --limit vm.acm4 --ask-become-pass --check --diff
+ansible-playbook playbooks/domjudge-recover.yml --limit vm.acm4 --ask-become-pass
+```
+
+Check for fresh polls in Grafana, then confirm assigned runs with
+`ansible-playbook tools/capacity/domserver_status.yml --limit vm.acm1 --ask-become-pass` after
+test submissions. The normal deployment also checks poll freshness.
+
+## Precompiled C++ header
+
+Since 2026-12-13 the role builds or verifies `bits/stdc++.h.gch` inside every judgehost's
+`/chroot/domjudge` after Compose starts. The deployed acpc.2 compiler uses g++ 13 and GNU C++20.
+Images with g++-14 use GNU C++23. Both use the matching `-g -O2 -static` settings. The script
+checks GCC's `-H` trace for an actual PCH hit and runs a probe that must output 42.
+The compiler can fall back to ordinary includes when macros, preceding code or flags differ.
+Recheck the C++ compile script in the database on upgrades. The [offline compiler checks](judgehost-replay.md#compiler-checks)
+cover GCC 13 and 14, including examples of silent fallback.
+
+The files survive a container restart. Recreating a container outside Ansible loses a locally built
+header. Rerun this standalone playbook after such a recreation. It uses no internet, changes no
+contest data and leaves the running image versions intact. Check mode reports missing files.
+Apply tests existing headers and builds missing ones serially, so run between judging sessions.
+
+```sh
+ansible-playbook playbooks/domjudge-pch.yml --limit domjudge_judgehosts --ask-become-pass --check --diff
+ansible-playbook playbooks/domjudge-pch.yml --limit domjudge_judgehosts --ask-become-pass
+```

@@ -1,0 +1,35 @@
+# Run only a separate CLI process inside one existing worker. No daemon or network changes.
+- name: Compare HTTP poll behavior with and without a response deadline
+  hosts: domjudge_judgehosts
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Require a single selected test judgehost
+      ansible.builtin.assert:
+        that:
+          - deployment_stage == 'test'
+          - ansible_play_hosts_all | length == 1
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: ../../playbooks/tasks/connection.yml
+  tasks:
+    - name: Run bounded loopback probe as the unprivileged container user
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - exec
+          - -T
+          - --user
+          - domjudge
+          - "judgehost-{{ domjudge_daemon_ids | first }}"
+          - timeout
+          - 20s
+          - php
+        chdir: "{{ domjudge_directory | default('/opt/domjudge-compose') }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/poll_probe.php') }}"
+      changed_when: false
+      check_mode: false
+      register: probe
+    - name: Report response times
+      ansible.builtin.debug:
+        var: probe.stdout_lines

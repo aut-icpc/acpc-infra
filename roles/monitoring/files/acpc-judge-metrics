@@ -1,0 +1,59 @@
+#!/usr/bin/python3
+"""Read DOMjudge 9's live queue and poll times, including hidden teams."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+SQL = """
+START TRANSACTION READ ONLY;
+SELECT COUNT(*) - COUNT(starttime), COUNT(starttime), UNIX_TIMESTAMP()
+FROM queuetask;
+SELECT hostname, COALESCE(FLOOR(polltime), 0), enabled FROM judgehost;
+COMMIT;
+"""
+
+
+def render(data, expected):
+    counts, *rows = data.splitlines()
+    waiting, active, now = map(int, counts.split('\t'))
+    workers = {}
+    for row in rows:
+        name, poll, enabled = row.split('\t')
+        workers[name] = (int(poll), int(enabled))
+    lines = [
+        '# TYPE acpc_judge_sample_seconds gauge',
+        f'acpc_judge_sample_seconds {now}',
+        '# TYPE acpc_judge_queued gauge',
+        f'acpc_judge_queued {waiting}',
+        '# TYPE acpc_judge_active gauge',
+        f'acpc_judge_active {active}',
+        '# TYPE acpc_judge_last_poll_seconds gauge',
+    ]
+    # A missing or disabled expected worker gets zero so it cannot silently disappear.
+    for name in sorted(set(expected)):
+        poll, enabled = workers.get(name, (0, 0))
+        lines.append('acpc_judge_last_poll_seconds{worker=%s} %d' %
+                     (json.dumps(name), poll if enabled else 0))
+    return '\n'.join(lines) + '\n'
+
+
+def main(directory, project, *expected):
+    if not expected:
+        raise ValueError('No expected judgehosts')
+    data = subprocess.run([
+        'docker', 'compose', '--project-name', project, 'exec', '-T', 'mariadb',
+        'sh', '-ec', 'export MYSQL_PWD="$(cat /run/secrets/mysql_password)"\n'
+        'exec mariadb --user=domjudge --batch --skip-column-names domjudge'
+    ], input=SQL, capture_output=True, text=True, timeout=8, check=True).stdout
+    metrics = render(data, expected)
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False, mode='w') as stream:
+        stream.write(metrics)
+        os.fchmod(stream.fileno(), 0o644)
+    os.replace(stream.name, Path(directory) / 'acpc-judge.prom')
+
+
+if __name__ == '__main__':
+    main(*sys.argv[1:])

@@ -11,7 +11,7 @@
   "to": "now"
  },
  "schemaVersion": 39,
- "version": 1,
+ "version": 2,
  "editable": false,
  "panels": [
   {
@@ -44,7 +44,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(domjudge_submissions_queued)",
+     "expr": "sum(acpc_judge_queued)",
      "legendFormat": "",
      "datasource": {
       "type": "prometheus",
@@ -93,7 +93,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(domjudge_submissions_judging)",
+     "expr": "sum(acpc_judge_active)",
      "legendFormat": "",
      "datasource": {
       "type": "prometheus",
@@ -205,7 +205,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(domjudge_submissions_queued)",
+     "expr": "sum(acpc_judge_queued)",
      "legendFormat": "queued",
      "datasource": {
       "type": "prometheus",
@@ -214,7 +214,7 @@
     },
     {
      "refId": "B",
-     "expr": "sum(domjudge_submissions_judging)",
+     "expr": "sum(acpc_judge_active)",
      "legendFormat": "judging",
      "datasource": {
       "type": "prometheus",
@@ -227,6 +227,40 @@
     "overrides": []
    },
    "options": {}
+  },
+  {
+   "id": 101,
+   "title": "Judgehosts reporting within 60 s",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 9,
+    "w": 12,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(time() - acpc_judge_last_poll_seconds <= bool 60)",
+     "legendFormat": "reporting"
+    },
+    {
+     "refId": "B",
+     "expr": "count(acpc_judge_last_poll_seconds)",
+     "legendFormat": "expected"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "textMode": "value_and_name"
+   }
   },
   {
    "id": 7,

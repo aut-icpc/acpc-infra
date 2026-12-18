@@ -1,0 +1,77 @@
+- name: Compute expected workers from the judgehost inventory
+  ansible.builtin.set_fact:
+    monitoring_workers: >-
+      {%- set workers = [] -%}
+      {%- for host in groups.domjudge_judgehosts -%}
+      {%- for id in hostvars[host].domjudge_daemon_ids -%}
+      {%- set _ = workers.append(host | replace('.', '-') ~ '-judge-' ~ id) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ workers }}
+
+- name: Require expected worker names
+  ansible.builtin.assert:
+    that:
+      - monitoring_workers | length > 0
+      - monitoring_workers | reject('match', '^[a-zA-Z0-9_-]+$') | list | length == 0
+
+- name: Install queue and judgehost metrics collector
+  ansible.builtin.copy:
+    src: acpc-judge-metrics
+    dest: /usr/local/sbin/acpc-judge-metrics
+    mode: '0755'
+    owner: root
+    group: root
+
+- name: Install the collector service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/acpc-judge-metrics.{{ item.kind }}"
+    content: "{{ item.content }}"
+    mode: '0644'
+    owner: root
+    group: root
+  loop:
+    - kind: service
+      content: |
+        [Unit]
+        Description=Export DOMjudge queue and worker polls to node_exporter
+        After=docker.service
+        [Service]
+        Type=oneshot
+        WorkingDirectory={{ domjudge_directory | default('/opt/domjudge-compose') }}
+        ExecStart=/usr/local/sbin/acpc-judge-metrics {{ monitoring_textfile_dir }} {{ domjudge_project_name | default('acm-domjudge') }} {{ monitoring_workers | join(' ') }}
+        TimeoutStartSec=10
+    - kind: timer
+      content: |
+        [Unit]
+        Description=Collect DOMjudge queue metrics every ten seconds
+        [Timer]
+        OnBootSec=30s
+        OnUnitActiveSec=10s
+        AccuracySec=1s
+        [Install]
+        WantedBy=timers.target
+  register: monitoring_judge_units
+
+- name: Start the judge metrics timer
+  ansible.builtin.systemd_service:
+    name: acpc-judge-metrics.timer
+    state: "{{ 'restarted' if monitoring_judge_units.changed else 'started' }}"
+    enabled: true
+    daemon_reload: "{{ monitoring_judge_units.changed }}"
+  when: not ansible_check_mode
+
+- name: Check that the local exporter serves fresh metrics for each expected worker
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:{{ node_exporter_port | default(9100) }}/metrics"
+    return_content: true
+    use_proxy: false
+  register: monitoring_judge_check
+  until: >-
+    monitoring_judge_check.status | default(0) == 200 and
+    monitoring_judge_check.content.count('acpc_judge_last_poll_seconds{') == monitoring_workers | length and
+    'acpc_judge_queued ' in monitoring_judge_check.content
+  retries: 10
+  delay: 3
+  when: not ansible_check_mode
+  no_log: true

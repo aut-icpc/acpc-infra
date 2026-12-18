@@ -1,0 +1,13 @@
+- name: Read the installed judgehost credential
+  ansible.builtin.slurp:
+    src: "{{ domjudge_directory }}/secrets/judgehost_password"
+  register: domjudge_current_secret
+  no_log: true
+
+- name: Check and recover one daemon at a time
+  ansible.builtin.include_tasks: recover_worker.yml
+  loop: "{{ domjudge_daemon_ids }}"
+  loop_control:
+    loop_var: worker_id
+  vars:
+    worker_name: "{{ inventory_hostname | replace('.', '-') }}-judge-{{ worker_id }}"

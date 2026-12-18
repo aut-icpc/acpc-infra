@@ -1,0 +1,41 @@
+# Read-only context for domserver_replay.py. Does not restart containers or change DB settings.
+- name: Inspect DOMserver capacity counters
+  hosts: domjudge_servers
+  gather_facts: false
+  become: true
+  pre_tasks:
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: ../../playbooks/tasks/connection.yml
+  tasks:
+    - name: Read image references and aggregate database counters
+      ansible.builtin.shell: |
+        set -eu
+        date -u
+        docker compose images
+        docker compose exec -T mariadb sh -ec '
+          export MYSQL_PWD="$(cat /run/secrets/mysql_root_password)"
+          exec mariadb --user=root --batch domjudge
+        ' <<'SQL'
+        SELECT VERSION(), @@innodb_flush_log_at_trx_commit, @@innodb_buffer_pool_size, @@performance_schema;
+        SELECT name, value FROM configuration WHERE name = 'enable_parallel_judging';
+        SELECT COUNT(*) - COUNT(starttime) AS waiting, COUNT(starttime) AS active FROM queuetask;
+        SHOW GLOBAL STATUS WHERE Variable_name IN
+          ('Innodb_log_waits','Innodb_os_log_written','Innodb_data_fsyncs','Innodb_buffer_pool_reads',
+           'Innodb_row_lock_time','Innodb_log_writes','Slow_queries','Uptime');
+        SELECT COUNT(*) AS workers_reporting_in_last_minute FROM judgehost
+          WHERE polltime > UNIX_TIMESTAMP() - 60;
+        SELECT h.hostname, TIMESTAMPDIFF(SECOND,FROM_UNIXTIME(h.polltime),NOW()) AS poll_age_s,
+               COUNT(t.judgetaskid) AS recent_run_tasks
+          FROM judgehost h LEFT JOIN judgetask t
+            ON t.judgehostid=h.judgehostid AND t.type='judging_run'
+           AND t.starttime > UNIX_TIMESTAMP() - 600
+          WHERE h.enabled=1 GROUP BY h.judgehostid,h.hostname,h.polltime;
+        SQL
+      args:
+        chdir: /opt/domjudge-compose
+      changed_when: false
+      check_mode: false
+      register: status
+    - name: Show counters
+      ansible.builtin.debug:
+        var: status.stdout_lines

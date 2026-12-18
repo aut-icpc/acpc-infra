@@ -1,0 +1,15 @@
+# Use the currently deployed image, even when inventory pins a later release.
+- name: Precompile the C++ standard library in the installed judgehosts
+  hosts: domjudge_judgehosts
+  gather_facts: false
+  become: true
+  serial: 1
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Build or verify the precompiled header
+      ansible.builtin.import_role:
+        name: domjudge
+        tasks_from: pch

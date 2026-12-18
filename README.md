@@ -2,13 +2,18 @@
 
 ## Status
 
+**Full reapply pending on vm.acm1–5.** Follow the [release and rollout checklist](docs/domjudge.md#full-vm-reapply).
+The last verified deployment used `9.0.2-acpc.2`, inventory pins `9.0.2-acpc.3`,
+and the latest DOMjudge changes still need a release. Run both `playbooks/site.yml`
+and `playbooks/monitoring.yml` after updating the image pins.
+
 **TEST DEPLOYMENT, NOT FINAL** (`deployment_stage: test` in `inventory/group_vars/all.yml`; every
 playbook prints this). Set up so the contestant image can be tested against real servers:
 
 | VM | Runs | State |
 | --- | --- | --- |
-| vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | runs, **not load- or stress-tested**, no contest checks done |
-| vm.acm2-4 | DOMjudge judgehosts (2 each) | as above; acm4's CPU is slower (docs/domjudge.md) |
+| vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | [Bounded demo benchmark](docs/domserver-measurements.md) on 2026-12-13. Full contest stress test and checks pending. |
+| vm.acm2-4 | DOMjudge judgehosts (2 each) | All six verified judging with the precompiled header on 2026-12-14. See the [acm4 incident](docs/acm4-incident.md) and [recovery steps](docs/domjudge.md#recover-a-silent-judgehost). |
 | vm.acm5 | backups (rest-server), ACPC's API with the print job list; the staff's way into the contest PCs (SSH) | **deployed 2026-12-09** (docs/control.md), backups load-tested the same day (item 6); printing to be redone by hand (item 7) |
 
 Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` active; the smoke test
@@ -20,26 +25,28 @@ demo contest was restarted through the API (`start_time` with `force`; it ran un
 reopen it the same way for later tests) and the image's `submit` was judged AC in all five languages; then
 HTTPS was deployed on acm1 (item 11).
 
-### Remaining work (2026-12-05)
+### Remaining work
 
 Before any real use:
 
-1. The World Finals 2026 judge (images `9.0.2-acpc.3`) on a fresh database, with the admin password from
-   acpc-pki: in the repository, **not deployed** (docs/domjudge.md, "Next deployment"). Then remove the test
-   team `team01` after the contestant image's lab test.
+1. [Release the new images and reapply all five VMs](docs/domjudge.md#full-vm-reapply).
+   Verify the World Finals 2026 compile scripts, parallel judging and 10-second team-page
+   refresh. Remove the test team `team01` after the contestant image's lab test.
 2. Contest data: import the real teams and affiliations (the same names and passwords as the contestant
    image's team list, so its `submit` can log in), the problems, the contest and its time limits.
    **Every new team list (a new contest day) purges all backups** (decided 2026-12-08, contestant image
    `TODO.md` item 5): first wipe every team's repository on the backup server (item 6) and load the new
    teams, then DOMjudge's import, then the signed list goes to the PCs, which purge their own copies.
-3. acm4's slower CPU: set time limits for the slowest judgehost, or judge on acm2 and acm3 only
-   (docs/domjudge.md, "Placement").
+3. Time jury solutions on all participating workers and check their poll ages in Grafana.
+   The December 10 probe put acm4 within 3% of acm2 and acm3 ([placement](docs/domjudge.md#placement)).
 4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
-   (postponed on 2026-12-05; only the smoke test has run).
-   **Sized 2026-12-10** ([docs/capacity.md](docs/capacity.md)): SLOs for the opening rush and a queue model
-   from measured compile/run costs and real contest data. Today's 6 judgedaemons give 2-4 minute verdicts
-   when A and B come at once; 14 (with a precompiled header) to 18 are needed, 10-12 at the least. The stress
-   test is the go/no-go gate that measures DOMjudge's own overheads.
+   (still pending after the [December 13 demo replay](docs/domserver-measurements.md), which used one team).
+   **Updated 2026-12-14** ([replay, compiler checks and revised model](docs/judgehost-replay.md)).
+   A stays easiest and the remaining problems are shuffled. Rehearse 12 workers first for
+   that plan, then 18 prewarmed workers for overlapping easy A and B submissions. Keep acm1
+   at 4 vCPU and 8 GB. Test 21 if all teams must be able to submit simultaneously. Include
+   the [historical closing rush](docs/capacity.md#historical-openings-and-finishes).
+   The six-worker demo used one hidden team. No capacity change has been deployed.
 5. DOMjudge's config checker and the contest-day checklist (docs/domjudge.md).
 5b. No second login in the browser (decided 2026-12-07): the image's nginx sends DOMjudge's
     `X-DOMjudge-Login` and `X-DOMjudge-Pass` for the team logged in on the PC, and role `domjudge` sets
@@ -94,8 +101,7 @@ Small:
     node_exporter on every VM, DOMjudge's own metrics (read-only account `metrics`), acpc-api's `/metrics` (the PCs
     through their heartbeats, the print queue), team backup use and certificate expiry from a textfile, Prometheus
     and Grafana in Docker on vm.acm5 with ACPC's alert rules and an overview dashboard. On deployment every target
-    was up, all 13 rules loaded and none fired. The judgehosts still run DOMjudge 9.0.2-acpc.2 (the acpc.3 images
-    and their fresh database are the next DOMjudge deployment). **decide:** where alerts go (a Grafana screen in the staff room
+    was up, all 13 rules loaded and none fired. **decide:** where alerts go (a Grafana screen in the staff room
     today; e-mail or a messenger need the internet, which the VMs reach only through AUT's portal).
 15b. **decide: metrics from every contest PC?** Today the PCs report only through their heartbeat (every 5
     minutes: alive, versions, clock, the copy's state). Options: (a) nothing more; (b) a few more numbers in the
@@ -329,9 +335,18 @@ DOMjudge without running the SSH role. Check mode previews files and packages;
 image pulls, secret generation, Compose validation, startup, API and registration
 checks require an apply. Services restart with Docker after reboot.
 
+The DOMserver role enables [parallel judging](docs/domjudge.md#parallel-judging)
+when the admin vault is available. To preview just this setting on an existing
+server, run `.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --vault-id acpc-pki@prompt --check --diff`.
+Remove `--check --diff` to apply. This keeps the current workers and images.
+
 See [DOMjudge operations and versions](docs/domjudge.md) for the images,
 what the role does and why, compile-script versions, languages, backups,
 restores and upgrades.
+
+For existing workers, [recover stale daemons and build or verify precompiled headers](docs/domjudge.md#recover-a-silent-judgehost)
+without pulling a new image. See [monitoring](docs/monitoring.md#all-team-judging-metrics-and-missing-judgehosts-deployed-2026-12-13)
+for the all-team queue, worker alerts and dashboard update.
 
 ## Control VM
 

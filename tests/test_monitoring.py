@@ -1,6 +1,6 @@
 """Role monitoring (docs/monitoring.md): Prometheus's configuration renders for the five VMs, the alert rules and
 the dashboard parse and use only metrics something exports, and the compose file renders."""
-import json, re, unittest
+import json, re, runpy, unittest
 from pathlib import Path
 import jinja2, yaml
 
@@ -20,6 +20,18 @@ def render(name, **extra):
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_queue_and_missing_workers(self):
+        collector = runpy.run_path(str(ROOT / "roles/monitoring/files/acpc-judge-metrics"))
+        output = collector["render"]("24\t6\t1000\na\t999\t1\nb\t997\t0\nextra\t1\t1", ["a", "b", "c"])
+        self.assertIn("acpc_judge_queued 24", output)
+        self.assertIn("acpc_judge_active 6", output)
+        self.assertIn("acpc_judge_sample_seconds 1000", output)
+        for name, value in [("a", 999), ("b", 0), ("c", 0)]:
+            self.assertIn('acpc_judge_last_poll_seconds{worker="%s"} %d' % (name, value), output)
+        self.assertNotIn("extra", output)
+        with self.assertRaises(ValueError):
+            collector["render"]("incomplete", ["a"])
+
     def test_prometheus_targets(self):
         cfg = yaml.safe_load(render("prometheus.yml.j2"))
         jobs = {j["job_name"]: j for j in cfg["scrape_configs"]}
@@ -42,11 +54,16 @@ class MonitoringTests(unittest.TestCase):
 
     def test_rules_and_dashboard_use_exported_metrics(self):
         exported = (ROOT / "roles/acpc_api/files/acpc-api").read_text() + \
-                   (ROOT / "roles/monitoring/files/acpc-monitor-textfile").read_text()
+                   (ROOT / "roles/monitoring/files/acpc-monitor-textfile").read_text() + \
+                   (ROOT / "roles/monitoring/files/acpc-judge-metrics").read_text()
         rules = yaml.safe_load((ROOT / "roles/monitoring/files/rules.yml").read_text())
         exprs = [r["expr"] for g in rules["groups"] for r in g["rules"]]
         dash = json.loads((ROOT / "roles/monitoring/files/dashboards/acpc-overview.json").read_text())
         exprs += [t["expr"] for p in dash["panels"] for t in p.get("targets", [])]
+        self.assertNotIn("domjudge_submissions_queued", " ".join(exprs))
+        self.assertNotIn("domjudge_submissions_judging", " ".join(exprs))
+        for name in ("acpc_judge_queued", "acpc_judge_active", "acpc_judge_last_poll_seconds"):
+            self.assertTrue(any(name in e for e in exprs))
         for name in set(re.findall(r"\bacpc_[a-z_]+", " ".join(exprs))):
             self.assertIn(name, exported, f"{name} is not exported by acpc-api or the textfile script")
         self.assertTrue(all(r.get("labels", {}).get("severity") in ("warning", "critical")

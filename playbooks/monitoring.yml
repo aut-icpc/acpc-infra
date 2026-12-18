@@ -18,6 +18,20 @@
   roles:
     - role: node_exporter
 
+- name: Monitor the live queue and judgehost polls on the DOMserver
+  hosts: domjudge_servers
+  gather_facts: false
+  become: true
+  tags: [judge_metrics]
+  pre_tasks:
+    - name: Select the SSH connection port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Install the DOMjudge textfile collector
+      ansible.builtin.import_role:
+        name: monitoring
+        tasks_from: judge
+
 - name: Prometheus and Grafana on the control VM
   hosts: control
   gather_facts: false

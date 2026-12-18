@@ -1,0 +1,46 @@
+- name: Check the last poll from {{ worker_name }}
+  ansible.builtin.uri: &poll
+    url: "{{ domjudge_base_url }}api/v4/judgehosts?hostname={{ worker_name }}"
+    url_username: "{{ domjudge_judgehost_username }}"
+    url_password: "{{ domjudge_current_secret.content | b64decode | trim }}"
+    force_basic_auth: true
+    use_proxy: false
+    follow_redirects: none
+    timeout: 10
+  register: worker_before
+  check_mode: false
+  no_log: true
+
+- name: Require an existing registration for {{ worker_name }}
+  ansible.builtin.assert:
+    that:
+      - worker_before.json | length == 1
+      - worker_before.json[0].hostname == worker_name
+
+- name: Recover {{ worker_name }} if enabled and silent for over two minutes
+  when:
+    - worker_before.json[0].enabled
+    - now().strftime('%s') | int - worker_before.json[0].polltime | float > 120
+  block:
+    - name: Report the affected service
+      ansible.builtin.debug:
+        msg: "Stale worker {{ worker_name }} needs a restart"
+
+    - name: Restart just the stale container
+      ansible.builtin.command:
+        cmd: docker compose --project-name {{ domjudge_project_name }} restart judgehost-{{ worker_id }}
+        chdir: "{{ domjudge_directory }}"
+
+    - name: Wait for a new poll at the DOMserver
+      ansible.builtin.uri: *poll
+      register: worker_after
+      until: >-
+        worker_after.status | default(0) == 200 and
+        worker_after.json | length == 1 and
+        worker_after.json[0].enabled and
+        worker_after.json[0].polltime | float > worker_before.json[0].polltime | float and
+        now().strftime('%s') | int - worker_after.json[0].polltime | float < 30
+      no_log: true
+      retries: 15
+      delay: 3
+      when: not ansible_check_mode

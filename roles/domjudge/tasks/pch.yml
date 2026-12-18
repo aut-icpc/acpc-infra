@@ -1,0 +1,24 @@
+- name: Precompile bits/stdc++.h and check that GCC selects it
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-name
+      - "{{ domjudge_project_name }}"
+      - exec
+      - -T
+      - "judgehost-{{ item }}"
+      - sh
+      - -s
+      - --
+      - "{{ 'check' if ansible_check_mode else 'apply' }}"
+    chdir: "{{ domjudge_directory }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/cpp-pch.sh') }}"
+  loop: "{{ domjudge_daemon_ids }}"
+  register: domjudge_pch
+  check_mode: false
+  changed_when: "'needs-build' in domjudge_pch.stdout or 'built-and-verified' in domjudge_pch.stdout"
+
+- name: Report the compiler and header used by each worker
+  ansible.builtin.debug:
+    msg: "{{ domjudge_pch.results | map(attribute='stdout_lines') | list }}"

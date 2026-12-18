@@ -50,6 +50,7 @@
 
 # copied, not templated: the rules hold Prometheus's own {{ $labels }}
 - name: Install the alert rules
+  tags: [judge_metrics]
   ansible.builtin.copy:
     src: rules.yml
     dest: "{{ monitoring_directory }}/prometheus/rules.yml"
@@ -72,6 +73,7 @@
   notify: Reload Prometheus
 
 - name: Install Grafana's data source, dashboard provider and dashboard
+  tags: [judge_metrics]
   ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ monitoring_directory }}/grafana/{{ item.dest }}"
@@ -179,9 +181,11 @@
       when: monitoring_grafana_files.changed and not monitoring_up.changed
 
     - name: Flush the handlers
+      tags: [judge_metrics]
       ansible.builtin.meta: flush_handlers
 
     - name: Check that Prometheus's configuration and rules loaded
+      tags: [judge_metrics]
       ansible.builtin.command:
         cmd: docker compose --project-name {{ monitoring_project_name }} exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
         chdir: "{{ monitoring_directory }}"
