@@ -1,10 +1,9 @@
 # Every deployment playbook using stage-warning.yml displays this status.
 deployment_stage: test
 deployment_stage_note: >-
-  TEST DEPLOYMENT, NOT FINAL. Bounded demo replays and backup load tests have passed.
-  Full reapply pending on vm.acm1–5 for DOMjudge 9.0.3, nine workers and parallel judging.
-  Run site.yml and monitoring.yml. See docs/domjudge.md under Full VM reapply.
-  The full opening rush, real contest data and contest checks are still pending. See README.
+  TEST DEPLOYMENT. DOMjudge 9.0.3-acpc.1 and nine workers have been deployed.
+  A final roster, contest problem checks and the lab-image rehearsal are pending.
+  See docs/readiness.md.
 
 # ACPC's PKI (the private repository aut-icpc/acpc-pki: CA, the judge's and vm.acm5's certificates, keys
 # vault-encrypted with vault ID acpc-pki): check it out next to this repository, or point ACPC_PKI_DIR at it.

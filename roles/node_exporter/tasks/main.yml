@@ -1,10 +1,13 @@
+- name: List the installed packages
+  ansible.builtin.package_facts:
+    manager: apt
+
 - name: Install node_exporter (Ubuntu's package)
   ansible.builtin.apt:
     name: prometheus-node-exporter
     install_recommends: false
     state: present
-    update_cache: true
-    cache_valid_time: 86400
+    update_cache: "{{ 'prometheus-node-exporter' not in ansible_facts.packages }}"
 
 - name: Set its address and collectors
   ansible.builtin.copy:

@@ -8,6 +8,9 @@ services:
     privileged: true
     cgroup: host
     stop_grace_period: 60s
+{% if domjudge_pypy_hotfix and domjudge_image_tag == '9.0.3-acpc.1' %}
+    command: [/bin/sh, /opt/acpc-judgehost-start]
+{% endif %}
     environment:
       CONTAINER_TIMEZONE: {{ domjudge_timezone | to_json }}
       DOMSERVER_BASEURL: {{ domjudge_base_url | to_json }}
@@ -17,6 +20,9 @@ services:
       RUN_USER_UID_GID: "{{ domjudge_run_uid_gid_base + daemon_id }}"
     secrets: [judgehost_password]
     volumes:
+{% if domjudge_pypy_hotfix and domjudge_image_tag == '9.0.3-acpc.1' %}
+      - ./acpc-judgehost-start:/opt/acpc-judgehost-start:ro
+{% endif %}
       # Trust ACPC only in the worker's HTTP client. The submission chroot is separate.
       - ./ca.crt:/etc/ssl/certs/ca-certificates.crt:ro
       - /sys/fs/cgroup:/sys/fs/cgroup:rw

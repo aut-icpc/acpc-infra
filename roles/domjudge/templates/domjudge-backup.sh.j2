@@ -1,7 +1,6 @@
 #!/bin/bash
 # Managed by Ansible (role domjudge). One backup of the DOMjudge server: the database, the DOMserver's
-# etc directory (judgehost and admin credentials) and the generated database passwords; everything
-# a restore needs. Written to a temporary directory and renamed when complete; the newest
+# etc directory (judgehost and admin credentials), database passwords and deployment files. Written to a temporary directory and renamed when complete; the newest
 # {{ domjudge_backup_keep }} are kept. Prints the backup's directory.
 set -euo pipefail
 umask 077
@@ -23,6 +22,11 @@ mkdir "$work"
 ' | gzip -6 > "$work/domjudge.sql.gz"
 "${compose[@]}" exec -T domserver tar -C /opt/domjudge/domserver/etc -czf - . > "$work/domserver-etc.tar.gz"
 tar -C {{ domjudge_directory | quote }} -czf "$work/secrets.tar.gz" secrets
+deployment=( {{ domjudge_directory.lstrip('/') | quote }} )
+if [ -d {{ domjudge_print_dir | quote }} ]; then
+    deployment+=( {{ domjudge_print_dir.lstrip('/') | quote }} )
+fi
+tar -C / -czf "$work/deployment.tar.gz" "${deployment[@]}"
 (cd "$work" && sha256sum ./*.gz > SHA256SUMS)
 
 gzip -t "$work"/*.gz

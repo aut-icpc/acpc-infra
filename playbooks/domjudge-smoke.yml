@@ -1,5 +1,5 @@
 # Smoke test (NOT a stress or load test): submits "Hello world!" in every contest language to the demo
-# contest's problem "hello" as the admin, on behalf of a demo team, and requires all to be accepted.
+# contest's problem "hello" as the admin, on behalf of a demo team, and checks its verdicts.
 # The World Finals 2026 flags are checked too: the C solution uses constexpr (C23: -std=gnu23), the C++ one
 # std::println (C++23 and GCC 14's libstdc++: -std=gnu++23, g++-14), the Python one a match statement (Python
 # 3.10+: PyPy 3.11); Kotlin gives no main class (detection). Needs the demo contest that a fresh install creates.
@@ -49,6 +49,27 @@
         source: |
           match "Hello world!":
               case s: print(s)
+      - language: c
+        filename: wrong.c
+        verdict: WA
+        source: |
+          #include <stdio.h>
+          int main(void) { puts("wrong"); }
+      - language: c
+        filename: broken.c
+        verdict: CE
+        source: |
+          int main(void) { that will not compile; }
+      - language: c
+        filename: timeout.c
+        verdict: TLE
+        source: |
+          int main(void) { for (;;) {} }
+      - language: c
+        filename: runtime_error.c
+        verdict: RTE
+        source: |
+          int main(void) { return 1; }
   pre_tasks:
     - name: Select the SSH connection port
       ansible.builtin.import_tasks: tasks/connection.yml
@@ -81,7 +102,23 @@
       register: smoke_teams
       no_log: true
 
-    - name: Submit one solution per language
+    - name: Read the disposable contest's start time
+      ansible.builtin.uri:
+        url: "{{ smoke_api }}/contests/{{ smoke_contest }}"
+        url_username: admin
+        url_password: "{{ smoke_password }}"
+        force_basic_auth: true
+      register: smoke_contest_info
+      no_log: true
+
+    - name: Verify that the smoke test targets the disposable demo
+      ansible.builtin.assert:
+        that:
+          - deployment_stage == 'test'
+          - smoke_contest_info.json.id == 'demo'
+          - smoke_contest_info.json.name == 'Demo contest'
+
+    - name: Submit test programs at an in-contest time
       no_log: true
       ansible.builtin.uri:
         url: "{{ smoke_api }}/contests/{{ smoke_contest }}/submissions"
@@ -94,6 +131,7 @@
           problem: "{{ smoke_problem }}"
           language: "{{ item.language }}"
           team_id: "{{ (smoke_teams.json | first).id }}"
+          time: "{{ smoke_contest_info.json.start_time }}"
           "code[]":
             filename: "{{ item.filename }}"
             content: "{{ item.source }}"
@@ -125,11 +163,11 @@
 
     - name: Report the verdicts
       ansible.builtin.debug:
-        msg: "{{ smoke_judgements.results | map(attribute='item.item.language') | zip(smoke_judgements.results | map(attribute='json') | map('last') | map(attribute='judgement_type_id')) | list }}"
+        msg: "{{ smoke_judgements.results | map(attribute='item.item.filename') | zip(smoke_judgements.results | map(attribute='json') | map('last') | map(attribute='judgement_type_id')) | list }}"
 
-    - name: Require every language to be accepted
+    - name: Require the expected verdict for each program
       ansible.builtin.assert:
-        that: (item.json | last).judgement_type_id == 'AC'
+        that: (item.json | last).judgement_type_id == (item.item.item.verdict | default('AC'))
         fail_msg: "{{ item.item.item.language }}: {{ (item.json | last).judgement_type_id }} (submission {{ item.item.json.id }}; see the jury interface)"
         quiet: true
       loop: "{{ smoke_judgements.results }}"

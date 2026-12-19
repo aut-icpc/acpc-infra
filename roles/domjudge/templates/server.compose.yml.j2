@@ -47,6 +47,11 @@ services:
       - {{ ('127.0.0.1:' ~ domjudge_backend_port ~ ':80') | to_json }}
     volumes:
       - domserver_etc:/opt/domjudge/domserver/etc
+{% if domjudge_image_tag | default('') == '9.0.3-acpc.1' %}
+{% for controller, checksum in domjudge_team_controller_checksums.items() %}
+      - "./team-controller-{{ checksum }}.php:/opt/domjudge/domserver/webapp/src/Controller/Team/{{ controller }}:ro"
+{% endfor %}
+{% endif %}
 {% if domjudge_print_enabled %}
       - {{ (domjudge_print_dir ~ ':' ~ domjudge_print_dir ~ ':ro') | to_json }}
 {% endif %}

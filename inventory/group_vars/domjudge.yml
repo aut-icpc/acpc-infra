@@ -8,6 +8,17 @@ domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
 
 domjudge_listen_address: "{{ hostvars[domjudge_server_host].ansible_host }}"
+# Drop the controller overrides when the pinned release includes both fixes.
+domjudge_team_controller_directory: >-
+  {{ (lookup('env', 'ACPC_DOMJUDGE_DIR') or (playbook_dir ~ '/../../domjudge-2026')) ~
+     '/webapp/src/Controller/Team' }}
+domjudge_team_controller_checksums:
+  MiscController.php: b03572da0ed9a03f8a9c0e081901135a0962d3702642b30fb988f1b67798661d
+  SubmissionController.php: 2b5a04076cf211a28d9af5e49fc9be1acf6b20b64954d3247f57f5df66dae373
+
+# The .1 PyPy payload is in /opt, outside the trees mounted during judging.
+domjudge_pypy_hotfix: true
+
 domjudge_backend_port: 8080
 domjudge_https_port: 443
 domjudge_base_url: "https://{{ domjudge_listen_address }}:{{ domjudge_https_port }}/"

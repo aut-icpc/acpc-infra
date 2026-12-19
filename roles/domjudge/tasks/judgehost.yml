@@ -1,3 +1,14 @@
+- name: Install the pinned-release PyPy startup correction
+  ansible.builtin.copy:
+    src: acpc-judgehost-start
+    dest: "{{ domjudge_directory }}/acpc-judgehost-start"
+    owner: root
+    group: root
+    mode: '0644'
+  when:
+    - domjudge_pypy_hotfix | bool
+    - domjudge_image_tag == '9.0.3-acpc.1'
+
 - name: Install the ACPC CA for the worker and its API checks
   ansible.builtin.copy:
     src: "{{ domjudge_tls_ca_file }}"

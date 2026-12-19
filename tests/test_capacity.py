@@ -1,8 +1,10 @@
 """Offline regression checks for the demo evidence and opening rush forecast."""
 from datetime import datetime
+import importlib.util
 import json
 from pathlib import Path
 from statistics import mean
+import subprocess
 import sys
 import unittest
 
@@ -106,6 +108,19 @@ class RushTests(unittest.TestCase):
         for workers in (6, 18):
             self.assertEqual(audit.simulate(trace, workers, audit.calibration(), 'added', .5, 1)[-1],
                              jobs)
+
+    @unittest.skipUnless(importlib.util.find_spec('requests'), 'live rehearsal client needs requests')
+    def test_generated_python_matches_the_requested_verdict(self):
+        sys.path.insert(0, str(CAPACITY))
+        try:
+            from live_rehearsal import program
+        finally:
+            sys.path.pop(0)
+        for verdict, status, output in [('AC', 0, '6'), ('WA', 0, '7'), ('RTE', 1, '')]:
+            with self.subTest(verdict=verdict):
+                result = subprocess.run([sys.executable, '-c', program('py', verdict, 1, False)],
+                                        input='1 3\n1 2 3\n', text=True, capture_output=True, timeout=5)
+                self.assertEqual((result.returncode, result.stdout.strip()), (status, output))
 
     def test_simultaneous_keeps_attempts_fixed(self):
         burst = audit.workload(2, 'burst')

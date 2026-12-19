@@ -24,6 +24,7 @@ services:
   grafana:
     image: {{ monitoring_grafana_image | to_json }}
     network_mode: host
+    init: true
     restart: unless-stopped
     environment:
       GF_SERVER_PROTOCOL: https
@@ -47,7 +48,8 @@ services:
       - ./grafana/tls:/etc/grafana/tls:ro
       - grafana_data:/var/lib/grafana
     healthcheck:
-      test: [CMD, wget, -q, --no-check-certificate, -O, /dev/null, "https://{{ monitoring_grafana_address }}:{{ monitoring_grafana_port }}/api/health"]
+      # Use curl's native TLS, so probes don't spawn an OpenSSL child.
+      test: [CMD, curl, --fail, --silent, --show-error, --cacert, /etc/grafana/tls/ca.crt, -o, /dev/null, "https://{{ monitoring_grafana_address }}:{{ monitoring_grafana_port }}/api/health"]
       interval: 10s
       timeout: 5s
       retries: 12

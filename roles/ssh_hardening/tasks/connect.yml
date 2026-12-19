@@ -13,6 +13,8 @@
       - -o
       - StrictHostKeyChecking=yes
       - -o
+      - "UserKnownHostsFile={{ lookup('env', 'HOME') }}/.ssh/known_hosts"
+      - -o
       - "HostKeyAlias={{ ansible_host }}"
       - -o
       - ControlMaster=no

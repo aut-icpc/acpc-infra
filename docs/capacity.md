@@ -21,6 +21,36 @@ shuffled case missed in 483/500 trials. These are synthetic inputs calibrated on
 The model serializes each submission, omits shared-core contention and cannot establish the effect
 of parallel judging. Measure actual overhead, problem size and arrival timing on campus.
 
+## December 19 campus measurements
+
+All nine judgehosts ran the released images with the ACPC compiler settings. The matched
+simultaneous trial used 70 visible teams, the same seeded arrivals and retry sequence, and
+239 terminal verdicts in each mode. The first A submissions were offered together. Subsequent
+arrivals and retries used one quarter of their normal spacing for this stress trial. Each run
+also generated about 7,000 team, scoreboard and API reads.
+
+| Trial | Verdicts | Queue p95 | Verdict p95 | POST p95 | Page and API GET p95 |
+|---|---:|---:|---:|---:|---:|
+| Shuffled opening at original pace | 239 | 9.18 s | 37.55 s | 120 ms | 95 ms |
+| Simultaneous stress, parallel | 239 | 352.81 s | 371.21 s | 797 ms | 99 ms |
+| Simultaneous stress, sequential | 239 | 344.98 s | 359.12 s | 960 ms | 86 ms |
+| 2025 final five minutes, with separate rejudging | 49 | 1.76 s | 23.23 s | 105 ms | 73 ms |
+| 2025 G/H window, accelerated synthetic replay | 7 | 1.27 s | 13.15 s | 109 ms | 73 ms |
+
+Every completed verdict matched the generated input. The original-pace shuffled opening passed
+the queue, verdict and HTTP targets. Its longest queue wait was 33.20 seconds and its longest
+verdict took 58.29 seconds. Database records confirm all nine workers processed test runs.
+The closing run replayed 49 actual
+arrival offsets and used synthetic solutions and tests. A scoped rejudging overlapped it and
+finished 115 submissions with unchanged verdicts in 158 seconds. The G/H run used the
+observed mix of timeouts and accepted solutions with synthetic five-second problems.
+
+Both simultaneous runs missed the judging targets while submission and read latency stayed
+within their targets. The sampled acm1 window peaked at 1.35 busy CPU cores and had about
+6 GiB of available RAM. The queue reached 145 waiting submissions during that window.
+This points to the end-to-end judging path under pressure. Keep the agreed VM sizes and
+parallel judging. Recheck against the actual problem packages and their slowest accepted solutions.
+
 ## Historical openings and finishes
 
 The six main events below started on Fridays in Tehran. Selection used the contest name,

@@ -1,0 +1,13 @@
+#!/bin/sh
+# 9.0.3-acpc.1 installs PyPy outside the directories mounted for judging.
+set -eu
+root=/chroot/domjudge
+build=pypy3.11-v7.3.18-linux64
+runtime=/usr/local/lib/$build
+if [ ! -x "$root$runtime/bin/pypy3" ]; then
+    mkdir -p "$root/usr/local/lib"
+    mv -T "$root/opt/$build" "$root$runtime"
+fi
+ln -sfn "$runtime/bin/pypy3" "$root/usr/local/bin/pypy3"
+test -x "$root$runtime/bin/pypy3"
+exec /scripts/start.sh "$@"

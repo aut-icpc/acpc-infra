@@ -70,6 +70,11 @@ class DomjudgeComposeTests(unittest.TestCase):
             self.assertTrue(service["volumes"])
         self.assertEqual(services["domserver"]["depends_on"]["mariadb"]["condition"], "service_healthy")
         self.assertTrue(services["domserver"]["image"].startswith("docker.io/ariahm/domjudge-domserver:" + self.values()["domjudge_version"] + "-acpc."))
+        if self.values()["domjudge_image_tag"] == "9.0.3-acpc.1":
+            mounts = {v["target"]: v for v in services["domserver"]["volumes"]}
+            directory = "/opt/domjudge/domserver/webapp/src/Controller/Team"
+            for controller in ("MiscController.php", "SubmissionController.php"):
+                self.assertTrue(mounts[f"{directory}/{controller}"]["read_only"])
 
     def test_mariadb_meets_domjudge_config_checker(self):
         command = " ".join(self.validate(self.render("server"))["services"]["mariadb"]["command"])
@@ -105,7 +110,13 @@ class DomjudgeComposeTests(unittest.TestCase):
                 self.assertEqual(service["environment"]["DOMSERVER_BASEURL"], "https://198.18.130.11:443/")
                 self.assertNotIn("JUDGEDAEMON_PASSWORD", service["environment"])
                 self.assertNotIn("ports", service)
-                self.assertEqual({v["target"] for v in service["volumes"]}, {"/sys/fs/cgroup", "/etc/ssl/certs/ca-certificates.crt"})
+                mounts = {v["target"]: v for v in service["volumes"]}
+                expected_mounts = {"/sys/fs/cgroup", "/etc/ssl/certs/ca-certificates.crt"}
+                if self.values()["domjudge_image_tag"] == "9.0.3-acpc.1":
+                    expected_mounts.add("/opt/acpc-judgehost-start")
+                    self.assertTrue(mounts["/opt/acpc-judgehost-start"]["read_only"])
+                    self.assertEqual(service["command"], ["/bin/sh", "/opt/acpc-judgehost-start"])
+                self.assertEqual(set(mounts), expected_mounts)
                 self.assertTrue(service["image"].startswith("docker.io/ariahm/domjudge-judgehost:"))
             run_users = [s["environment"]["RUN_USER_UID_GID"] for s in config["services"].values()]
             self.assertEqual(len(set(run_users)), len(run_users), "daemons on one VM must not share a run uid")

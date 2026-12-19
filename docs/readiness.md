@@ -1,23 +1,26 @@
 # ACPC 2026 operations checklist
 
 December 18 decision. Use the existing five guests, three workers on each of acm2–4 and parallel judging.
-Keep the deployment in **test** until the rehearsals pass. This page describes pending work.
-The last verified live setup had six workers, parallel judging off and 9.0.2-acpc.2.
+Keep the deployment in **test** until the rehearsals pass. The December 19 rollout preserved the demo
+database and brought up nine workers on the published release. The TLS migration, CPU isolation,
+compiler scripts, five-language smoke tests and Grafana health were verified on campus. Ansible
+applies a release-scoped fix for PyPy's runtime location and for the team page's refresh.
+The workstation backup and timed restore are documented in [DOMjudge operations](domjudge.md#backups).
 
 ## This week · rollout on the university network
 
 - [ ] Record running digests, database compile scripts, enabled languages, config, free disk space,
   polls, queue and clocks. Verify console access, backups and rollbacks before connectivity changes.
-  Patch in a maintenance window, keep automatic updates and network restarts outside the contest
-  and confirm polls after maintenance. Reenable scheduled maintenance afterward.
+  Patch in a maintenance window and confirm polls afterward. Apply `playbooks/site.yml --tags maintenance`
+  at the contest-stage transition to stop the apt update timers on all five VMs. After returning to
+  test stage, reapply that tag to resume scheduled maintenance.
 - [ ] Run `playbooks/domjudge-backup.yml` to an encrypted staff machine, keep a private copy
   of the running image references, and actually restore a copy in isolation before changing the DB.
   Time a restart, a VM reboot and a clean restore separately. Verify contest, submissions, judgements,
   standings, credentials, worker registration and a new submission.
-- [ ] **Decision pending on wiping the demo database.** If the jury confirms it contains only
-  disposable data and the restore succeeded, a clean initialization simplifies loading the new
-  compiler defaults. Otherwise preserve it and update both C and C++ compile scripts explicitly.
-  Never remove volumes as part of routine rollout. Keep judgehost credentials in sync.
+- [x] Preserve the demo data. The sole existing contest was the expired demo with 309 submissions.
+  The deployed C and C++ compile scripts were replaced explicitly and verified against the fork.
+  A future reset requires separate approval and an independent restore check.
 - [ ] Preview the SSH migration one host at a time with the console available. Replace the old
   controller key, prove a fresh login, then revoke the old key. Verify the SSH drop-in, effective
   socket ports and rollback timer. Preserve trusted host keys.

@@ -75,3 +75,34 @@
   changed_when: false
   check_mode: false
   when: domjudge_tls_enabled and not ansible_check_mode
+
+- name: Install the pinned team controller fixes
+  when: domjudge_image_tag | default('') == '9.0.3-acpc.1' and domjudge_team_controller_checksums | length > 0
+  block:
+    - name: Read the reviewed team controllers' checksums
+      ansible.builtin.stat:
+        path: "{{ domjudge_team_controller_directory }}/{{ item.key }}"
+        checksum_algorithm: sha256
+      loop: "{{ domjudge_team_controller_checksums | dict2items }}"
+      delegate_to: localhost
+      become: false
+      register: domjudge_team_controllers
+
+    - name: Require each reviewed source file
+      ansible.builtin.assert:
+        that:
+          - item.stat.isreg | default(false)
+          - item.stat.checksum == item.item.value
+        fail_msg: Supply the reviewed team controller fixes from the DOMjudge fork.
+      loop: "{{ domjudge_team_controllers.results }}"
+      loop_control:
+        label: "{{ item.item.key }}"
+
+    - name: Copy the reviewed controllers
+      ansible.builtin.copy:
+        src: "{{ domjudge_team_controller_directory }}/{{ item.key }}"
+        dest: "{{ domjudge_directory }}/team-controller-{{ item.value }}.php"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: "{{ domjudge_team_controller_checksums | dict2items }}"

@@ -16,6 +16,14 @@
       tags: [always]
       ansible.builtin.setup:
 
+    - name: Schedule Ubuntu package maintenance outside contest stage
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: "{{ deployment_stage != 'contest' }}"
+        state: "{{ 'stopped' if deployment_stage == 'contest' else 'started' }}"
+      loop: [apt-daily.timer, apt-daily-upgrade.timer]
+      tags: [maintenance]
+
   roles:
     - role: ansible_access
       become: false

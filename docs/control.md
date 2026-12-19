@@ -166,3 +166,22 @@ anything: **a person prints by hand** from a PC on the network that the printer 
   the addresses, `--since 2h` only recent ones, `--log 50` the last boot and login records.
 * **Tests:** `tests/test_acpc_api.py` runs the server in-process (plain HTTP) and the image's
   `acpc-record` against it, when the image's repository is next to this one (`ACPC_IMAGE_DIR`).
+
+
+## December 19 rehearsal evidence
+
+Twelve jobs from distinct disposable teams, including plain text, reached the live manual
+queue. Staff-authenticated requests retrieved valid PDFs and marked them done. A request
+over the configured page quota was refused. The workstation had already verified a live
+restic backup and byte-for-byte restore with the contestant restic version.
+
+A separate loopback rest-server instance on acm5 exercised 70 independent TLS repositories
+while judging load ran. All 70 initial and all 70 incremental backups passed. With a
+24-client limit, their p95 durations were 1.34 seconds for staggered initial backups and
+2.34 seconds for the incremental burst. Seven read-data checks and restores passed with
+matching source files. The loopback instance used separate test storage and was removed
+afterward.
+
+The three-team test roster and its existing repositories were archived off acm5 and retained.
+The signed 70-team bundle was previewed and the live roster lock refused changes in contest
+stage while the backup service stayed up. The control server was then returned to test stage.

@@ -310,3 +310,29 @@ attempt times in contest seconds, target verdicts, tests and retry delays. It se
    submission p99 ≤ 3 s, visible verdict p95 ≤ 75 s, zero 5xx, lost submissions, internal
    errors or incorrect verdicts. Check the queue drains and all workers still poll. Preserve
    sanitized raw observations and repeat for several seeds before committing to a layout.
+
+
+## Running the 70-team campus rehearsal
+
+`tools/capacity/live_rehearsal.py` requires the campus judge in test stage, a private disposable
+roster and the ACPC PKI vault. It uses 70 real team accounts, checks for their visibility and refuses
+to measure a contest with existing submissions. The generated inputs and sources are synthetic.
+The historical closing and G/H profiles use only arrival offsets, language, verdict and run counts
+from the private 2025 archive. They keep the same team grouping and use synthetic problem data.
+
+Create a new uniquely named rehearsal contest for each trial, then run it with the requested
+parallel setting. Use the same seed, profile and scale for a matched pair. For example, from the
+infrastructure checkout:
+
+```sh
+python3 tools/capacity/live_rehearsal.py create acpc-rehearsal-sample --roster "$roster" --vault-file "$pki_vault_file"
+python3 tools/capacity/live_rehearsal.py run acpc-rehearsal-sample --roster "$roster" --vault-file "$pki_vault_file" --profile shuffled --mode parallel
+```
+
+The runner records submission IDs, client POST times, terminal verdicts, queue and verdict latency,
+and team and scoreboard request times. It checks every expected verdict. The simultaneous profile
+offers the first A submissions together. A scale below one speeds up subsequent arrivals and retries.
+Record the scale with the results because an accelerated run applies more pressure than the same
+trace at normal speed. Use the [parallel settings play](domjudge.md#parallel-judging) to switch modes
+and restore parallel after measuring. Publishing the same roster to the backup control service is a
+separate operation requiring confirmation when replacing a different live version.

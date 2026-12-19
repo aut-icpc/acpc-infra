@@ -8,6 +8,10 @@ domjudge_judgehost_username: judgehost
 # Override with a Vault variable if the API account has been rotated in the UI.
 domjudge_judgehost_password: ""
 domjudge_fpm_max_children: 40
+# Controller fixes for the .1 release. Each mounted file is pinned by checksum.
+domjudge_team_controller_directory: ""
+domjudge_team_controller_checksums: {}
+domjudge_pypy_hotfix: false
 
 # HTTPS (docs/domjudge.md, "HTTPS"): an nginx container in front of the DOMserver, on the host's network,
 # terminating TLS on domjudge_https_port and passing requests to the DOMserver's loopback backend.

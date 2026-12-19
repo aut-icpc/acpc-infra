@@ -25,8 +25,11 @@ December 17 security release. ACPC builds both images from
 Inventory targets [9.0.3-acpc.1](https://github.com/aut-icpc/domjudge-2026/actions/runs/50389150596)
 at `135beadb`. The first build stopped before publication when its PCH probe closed GCC's trace
 pipe early. The replacement waits for the compiler and link step to finish. Both actual PCH use and
-the compiled program are checked. The last recorded live deployment was `9.0.2-acpc.2` with GCC 13
-and older PyPy. The World Finals 2026 scripts were introduced in `9.0.2-acpc.3`.
+the compiled program are checked. On December 19 the campus **test** fleet moved to `9.0.3-acpc.1` and kept its database.
+Ansible applies corrections scoped to this digest. The DOMserver mounts two reviewed controllers
+from the adjacent fork. The team page retains its ten-second refresh after merging the scoreboard,
+and a request for inaccessible submission details returns 404. The judgehosts move the unchanged PyPy build to `/usr/local/lib` at startup so the submission chroot
+can reach it. Remove these overrides when deploying an image that includes the fork fixes.
 
 Docker Hub refuses Iranian addresses, so Docker on the VMs pulls Docker Hub images through Iranian
 mirrors (`docker_registry_mirrors` in role `docker_compose`, which also turns on `live-restore` so a
@@ -201,7 +204,7 @@ sudo ./versions.sh acm-domjudge server      # on acm1
 
 ## Full VM reapply
 
-**Pending on all five VMs.** Follow the [operations checklist](readiness.md) on campus.
+The December 19 reapply completed on all five campus VMs. Follow the [operations checklist](readiness.md) for a future rollout.
 Use the PKI vault and separate become credentials. Keep inventory in test stage. Check the
 SSH change separately with `--limit` on one VM and verify fresh access. Preview all plays.
 Stage the exact pinned images first. This change closes the old worker HTTP endpoint.
@@ -234,9 +237,19 @@ default C/C++ version probes call unversioned GCC 13 even though the actual scri
 Use the image Technical Notes and worker manifests. A poll warning at 30 seconds and critical
 state at 60 seconds complement the independent Prometheus check.
 
-The inventory is desired state. Read the actual settings before the first reapply, especially
-if a jury has customized verification or scoring. An older partial configuration PUT may
-have cleared unrelated checkboxes.
+The existing judge had disabled new worker activation, ranking, pending items, affiliations, problem
+columns and limits on the team page. The contest profile restores those settings. The previous
+configuration also had country flags and public statistics off. Both remain operator choices.
+A settings-only update preserves unrelated checkboxes and the additional login methods.
+
+The two-GiB default memory limit applies when the problem does not supply a limit. Set each
+contest problem's limit deliberately and test Java and Kotlin at the smallest one. The wrappers
+reserve 128 MiB for JVM and stack before allocating the heap. The submission defaults cap total
+source at 256 KiB and output at 8 MiB. Check the source cap with multipart submissions and the
+output cap with jury solutions and graders before importing the final set. Leave the default
+verdict priorities and comparison scripts in place unless a problem explicitly needs a validator.
+Reassess the five-hour MariaDB write and disk headroom with the final problem data and avoid changing
+commit durability while the system is judging.
 
 ## Preview and deployment
 
@@ -344,11 +357,12 @@ On acm1, `domjudge-backup.timer` runs `/usr/local/sbin/domjudge-backup` every 15
 * `domjudge.sql.gz`: `mariadb-dump --single-transaction` (consistent without stopping judging),
 * `domserver-etc.tar.gz`: the DOMserver's `etc` (judgehost and admin credentials),
 * `secrets.tar.gz`: the database passwords,
+* `deployment.tar.gz`: the current Compose project, image references, TLS material and, when configured, the print command and its credentials,
 * `SHA256SUMS`.
 
 The backup job serializes timer and operator requests with a lock, tests each gzip file,
-and renames its hidden staging directory on success. Controller fetches verify the checksums
-and gzip streams again. Only an isolated restore drill proves that the database is usable. Test cases are stored in the database, so dumps grow with the problem set: check
+and renames its hidden staging directory on success. Controller fetches verify checksums for every archive and recheck the SQL, configuration and
+credential gzip streams. Keep the workstation copy on encrypted storage. Only an isolated restore drill proves that the database is usable. Test cases are stored in the database, so dumps grow with the problem set: check
 the size of the first one against acm1's free space.
 
 To take one now and copy it to this computer (`backups/`, git-ignored; it holds credentials):
@@ -369,8 +383,19 @@ sudo gunzip -c "$b/domjudge.sql.gz" | sudo docker compose exec -T mariadb sh -ec
 sudo docker compose start domserver
 ```
 
-On a new server, put `secrets/` back from `secrets.tar.gz` before the first deployment and the
-DOMserver's `etc` from `domserver-etc.tar.gz` into its volume, then load the dump.
+For an isolated restore, copy the verified archives to a private, executable directory. Use a new
+Compose project and a fresh named database volume with the archived image pins. Give it its own
+Docker bridge and publish no ports. The legacy DOMserver startup script needs a gateway on that
+bridge to generate its nginx configuration. Restore `secrets/` and extract `domserver-etc.tar.gz`
+with its original owners and modes. Start MariaDB, import the dump, start DOMserver, and check
+the admin login and standings from inside the container. A temporary host directory mounted
+with `noexec` prevents DOMserver's credential startup scripts from running.
+
+The December 19 drill restored the old test database from the workstation copy on acm1. SQL import
+and application startup took 27 seconds with the matching images already cached. It recovered
+one contest, three teams, three problems, 309 submissions and 309 judging records. The restored
+admin login and scoreboard worked. That timing excludes replacing a VM, retrieving uncached
+images, pointing clients at a replacement and putting the workers back into service.
 
 ## Upgrades and recovery
 

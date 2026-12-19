@@ -98,6 +98,7 @@
   loop:
     - {src: /etc/acpc-backup/server.crt, dest: server.crt}
     - {src: /etc/acpc-backup/server.key, dest: server.key}
+    - {content: "{{ lookup('ansible.builtin.file', monitoring_ca_file) }}\n", dest: ca.crt}
     - {content: "{{ lookup('ansible.builtin.unvault', monitoring_grafana_admin_password_file) | trim }}", dest: admin_password}
   no_log: true
   register: monitoring_grafana_files
