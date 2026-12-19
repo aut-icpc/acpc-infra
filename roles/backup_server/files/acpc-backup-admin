@@ -47,6 +47,7 @@ fresh() {
 cmd_load() {
 	local dir=${1:?need roster directory} v old t tok
 	[ "$#" -eq 4 ] || { echo "use contest-day.yml to confirm a roster change"; exit 1; }
+	[ -d /run/acpc-contest-day.lock ] || { echo "use contest-day.yml to lock the roster change"; exit 1; }
 	exec 9>/run/acpc-roster.lock
 	flock -n 9 || exit 1
 	v=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/teams.json")
@@ -85,9 +86,14 @@ cmd_load() {
 }
 
 cmd_purge() {
+	[ "$#" -eq 1 ] && [ -s "$VERSION" ] && [ "$1" = "$(cat "$VERSION")" ] ||
+		{ echo "Refusing purge without the exact current roster version"; exit 1; }
+	mkdir -m 0700 /run/acpc-contest-day.lock || { echo "A roster operation is already in progress"; exit 1; }
+	trap 'rmdir /run/acpc-contest-day.lock' EXIT
 	exec 9>/run/acpc-roster.lock
 	flock -n 9 || exit 1
-	[ "$#" -eq 1 ] && [ -s "$VERSION" ] && [ "$1" = "$(cat "$VERSION")" ] ||
+	# The published version could have changed before this operation acquired the locks.
+	[ -s "$VERSION" ] && [ "$1" = "$(cat "$VERSION")" ] ||
 		{ echo "Refusing purge without the exact current roster version"; exit 1; }
 	systemctl stop rest-server
 	for t in $(teams); do fresh "$t"; done

@@ -191,7 +191,11 @@ class PolicyTests(unittest.TestCase):
         plays = yaml.safe_load((ROOT / "playbooks/contest-day.yml").read_text())
         self.assertTrue(plays[1]["any_errors_fatal"])
         self.assertTrue(plays[2]["any_errors_fatal"])
-        tasks = plays[2]["tasks"][-1]
+        acquire, locked = plays[2]["tasks"]
+        lock_path = acquire["ansible.builtin.command"]["argv"][-1]
+        self.assertEqual(lock_path, "/run/acpc-contest-day.lock")
+        self.assertEqual(locked["always"][0]["ansible.builtin.command"]["argv"], ["rmdir", lock_path])
+        tasks = next(t for t in locked["block"] if "block" in t)
         api = tasks["block"][0]["ansible.builtin.uri"]
         self.assertEqual(api["follow_redirects"], "none")
         self.assertTrue(api["validate_certs"])
@@ -217,6 +221,8 @@ class PolicyTests(unittest.TestCase):
             base = Path(d)
             script = script.replace("/etc/acpc-backup/admin.conf", str(base / "admin.conf"))
             script = script.replace("/run/acpc-roster.lock", str(base / "lock"))
+            change_lock = base / "contest-day.lock"
+            script = script.replace("/run/acpc-contest-day.lock", str(change_lock))
             (base / "teams-version").write_text("2026.12.19-0200")
             def invoke(stage, *args):
                 (base / "admin.conf").write_text(f"ROOT={d}\nSTAGE={stage}\n")
@@ -233,3 +239,9 @@ class PolicyTests(unittest.TestCase):
                     self.assertIn("locked", result.stdout)
             self.assertIn("Refusing purge", invoke("test", "purge").stdout)
             self.assertIn("Refusing purge", invoke("test", "purge", "stale").stdout)
+            self.assertIn("use contest-day.yml to lock", invoke("test", "load", d, "none", "new", "digest").stdout)
+            change_lock.mkdir()
+            result = invoke("test", "purge", "2026.12.19-0200")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("already in progress", result.stdout)
+            self.assertTrue(change_lock.is_dir())

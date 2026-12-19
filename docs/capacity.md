@@ -32,9 +32,11 @@ also generated about 7,000 team, scoreboard and API reads.
 | Trial | Verdicts | Queue p95 | Verdict p95 | POST p95 | Page and API GET p95 |
 |---|---:|---:|---:|---:|---:|
 | Shuffled opening at original pace | 239 | 9.18 s | 37.55 s | 120 ms | 95 ms |
+| Easy problems overlap at original pace | 239 | 129.64 s | 147.60 s | 195 ms | 103 ms |
 | Simultaneous stress, parallel | 239 | 352.81 s | 371.21 s | 797 ms | 99 ms |
 | Simultaneous stress, sequential | 239 | 344.98 s | 359.12 s | 960 ms | 86 ms |
 | 2025 final five minutes, with separate rejudging | 49 | 1.76 s | 23.23 s | 105 ms | 73 ms |
+| Same closing arrivals at half spacing, six workers | 49 | 4.34 s | 22.42 s | 419 ms | 209 ms |
 | 2025 G/H window, accelerated synthetic replay | 7 | 1.27 s | 13.15 s | 109 ms | 73 ms |
 
 Every completed verdict matched the generated input. The original-pace shuffled opening passed
@@ -44,9 +46,13 @@ The closing run replayed 49 actual
 arrival offsets and used synthetic solutions and tests. A scoped rejudging overlapped it and
 finished 115 submissions with unchanged verdicts in 158 seconds. The G/H run used the
 observed mix of timeouts and accepted solutions with synthetic five-second problems.
+The separate six-worker trial stopped the three acm4 services. It reproduced all 49 closing
+verdicts at half arrival spacing, with a team-visible verdict p95 of 28.38 seconds. Prometheus
+fired for all three missing workers. The serial recovery play brought them back and the alerts
+cleared.
 
-Both simultaneous runs missed the judging targets while submission and read latency stayed
-within their targets. The sampled acm1 window peaked at 1.35 busy CPU cores and had about
+The overlap and both simultaneous runs missed the judging targets while submissions and reads stayed
+within their targets. The overlap verdict appeared on team pages at 149.92 seconds p95. The sampled acm1 window peaked at 1.35 busy CPU cores and had about
 6 GiB of available RAM. The queue reached 145 waiting submissions during that window.
 This points to the end-to-end judging path under pressure. Keep the agreed VM sizes and
 parallel judging. Recheck against the actual problem packages and their slowest accepted solutions.

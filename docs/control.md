@@ -65,6 +65,12 @@ and require a later timestamp. The heartbeat also picks up changes within about 
 The services do not share a transaction. A failed account import can leave updated teams in
 DOMjudge. A failure after the purge can leave rest-server stopped or PCs on the previous list.
 Keep teams out, inspect server state, fix the failure, and rerun the same verified directory.
+acm5 holds `/run/acpc-contest-day.lock` from the first roster read until publication
+and API reload finish. Manual purge uses the same lock. If a controller disconnects,
+inspect the published roster, backup version and service state. After confirming no
+roster change is still running, remove the stale empty lock directory and retry the
+same verified bundle.
+
 Never generate another version just to retry. Once verified, set `deployment_stage: contest` and update its note in inventory. Apply the
 dedicated settings tag to persist that lock on acm5 without restarting services. Rehearse this sequence with disposable data first.
 

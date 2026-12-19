@@ -330,7 +330,7 @@ python3 tools/capacity/live_rehearsal.py run acpc-rehearsal-sample --roster "$ro
 ```
 
 The runner records submission IDs, client POST times, terminal verdicts, queue and verdict latency,
-and team and scoreboard request times. It checks every expected verdict. The simultaneous profile
+team and scoreboard request times, and the first display of each verdict on the authenticated team page. It checks every expected verdict. The simultaneous profile
 offers the first A submissions together. A scale below one speeds up subsequent arrivals and retries.
 Record the scale with the results because an accelerated run applies more pressure than the same
 trace at normal speed. Use the [parallel settings play](domjudge.md#parallel-judging) to switch modes
