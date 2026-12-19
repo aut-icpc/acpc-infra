@@ -25,7 +25,7 @@ class DomjudgeComposeTests(unittest.TestCase):
             values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
         return values
 
-    def render(self, component, hostname="vm.acm1"):
+    def render(self, component, hostname="vm.acm1", **overrides):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         env.filters["to_json"] = json.dumps
         values = {}
@@ -37,6 +37,7 @@ class DomjudgeComposeTests(unittest.TestCase):
                       lookup=lambda *args, **kwargs: "", playbook_dir="/checkout/acpc-infra/playbooks")
         for _ in range(3):
             values = {k: env.from_string(v).render(values) if isinstance(v, str) else v for k, v in values.items()}
+        values.update(overrides)
         path = ROOT / "roles/domjudge/templates" / f"{component}.compose.yml.j2"
         return env.from_string(path.read_text()).render(values)
 
@@ -57,7 +58,7 @@ class DomjudgeComposeTests(unittest.TestCase):
         services = self.validate(self.render("server"))["services"]
         self.assertEqual(set(services), {"mariadb", "domserver", "tls"})
         self.assertNotIn("ports", services["mariadb"])
-        self.assertEqual(services["domserver"]["ports"][0]["host_ip"], "198.18.130.11")
+        self.assertEqual(services["domserver"]["ports"][0]["host_ip"], "127.0.0.1")
         for name, service in services.items():
             if name == "tls":
                 continue
@@ -68,7 +69,7 @@ class DomjudgeComposeTests(unittest.TestCase):
             self.assertNotIn("MYSQL_ROOT_PASSWORD", service["environment"])
             self.assertTrue(service["volumes"])
         self.assertEqual(services["domserver"]["depends_on"]["mariadb"]["condition"], "service_healthy")
-        self.assertTrue(services["domserver"]["image"].startswith("docker.io/ariahm/domjudge-domserver:9.0.2-acpc."))
+        self.assertTrue(services["domserver"]["image"].startswith("docker.io/ariahm/domjudge-domserver:" + self.values()["domjudge_version"] + "-acpc."))
 
     def test_mariadb_meets_domjudge_config_checker(self):
         command = " ".join(self.validate(self.render("server"))["services"]["mariadb"]["command"])
@@ -92,23 +93,23 @@ class DomjudgeComposeTests(unittest.TestCase):
         identities = set()
         for hostname in ["vm.acm2", "vm.acm3", "vm.acm4"]:
             config = self.validate(self.render("judgehost", hostname))
-            self.assertEqual(set(config["services"]), {"judgehost-1", "judgehost-2"})
+            self.assertEqual(set(config["services"]), {"judgehost-1", "judgehost-2", "judgehost-3"})
             for service in config["services"].values():
                 daemon = service["environment"]["DAEMON_ID"]
                 identity = service["hostname"] + "-" + daemon
                 self.assertNotIn(identity, identities)
                 identities.add(identity)
-                self.assertIn(daemon, ["1", "2"])
+                self.assertIn(daemon, ["1", "2", "3"])
                 self.assertTrue(service["privileged"])
                 self.assertEqual(service["cgroup"], "host")
-                self.assertEqual(service["environment"]["DOMSERVER_BASEURL"], "http://198.18.130.11:80/")
+                self.assertEqual(service["environment"]["DOMSERVER_BASEURL"], "https://198.18.130.11:443/")
                 self.assertNotIn("JUDGEDAEMON_PASSWORD", service["environment"])
                 self.assertNotIn("ports", service)
-                self.assertEqual([v["target"] for v in service["volumes"]], ["/sys/fs/cgroup"])
+                self.assertEqual({v["target"] for v in service["volumes"]}, {"/sys/fs/cgroup", "/etc/ssl/certs/ca-certificates.crt"})
                 self.assertTrue(service["image"].startswith("docker.io/ariahm/domjudge-judgehost:"))
             run_users = [s["environment"]["RUN_USER_UID_GID"] for s in config["services"].values()]
             self.assertEqual(len(set(run_users)), len(run_users), "daemons on one VM must not share a run uid")
-        self.assertEqual(len(identities), 6)
+        self.assertEqual(len(identities), 9)
 
     def test_inventory_scope(self):
         inventory = yaml.safe_load((ROOT / "inventory/hosts.yml.example").read_text())
@@ -116,8 +117,6 @@ class DomjudgeComposeTests(unittest.TestCase):
         self.assertEqual(set(groups["domjudge_servers"]["hosts"]), {"vm.acm1"})
         self.assertEqual(set(groups["domjudge_judgehosts"]["hosts"]), {"vm.acm2", "vm.acm3", "vm.acm4"})
 
-if __name__ == "__main__":
-    unittest.main()
 
 
     # HTTPS (docs/domjudge.md, "HTTPS")
@@ -132,19 +131,11 @@ if __name__ == "__main__":
         self.assertEqual(set(mounts), {"/etc/nginx/nginx.conf", "/etc/nginx/tls/server.crt", "/etc/nginx/tls/server.key"})
         self.assertTrue(all(v.get("read_only") for v in mounts.values()))
 
-    def test_tls_disabled_leaves_no_proxy(self):
-        env = jinja2.Environment(undefined=jinja2.StrictUndefined)
-        env.filters["to_json"] = json.dumps
-        values = self.values()
-        values["domjudge_tls_enabled"] = False
-        text = env.from_string((ROOT / "roles/domjudge/templates/server.compose.yml.j2").read_text()).render(values)
-        self.assertNotIn("tls", yaml.safe_load(text)["services"])
-
     def test_tls_nginx_config(self):
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         text = env.from_string((ROOT / "roles/domjudge/templates/tls.nginx.conf.j2").read_text()).render(self.values())
         self.assertIn("listen 198.18.130.11:443 ssl default_server;", text)
-        self.assertIn("server 198.18.130.11:80;", text)
+        self.assertIn("server 127.0.0.1:8080;", text)
         self.assertIn("ssl_protocols TLSv1.2 TLSv1.3;", text)
         self.assertEqual(text.count("proxy_set_header X-Forwarded-Proto $acpc_proto;"), 2)
         self.assertEqual(text.count("{"), text.count("}"))
@@ -166,12 +157,33 @@ class CapacitySettingsTests(DomjudgeComposeTests):
             self.assertNotIn("tmpfs", service)
 
     def test_judgings_tmpfs_when_sized(self):
-        path = ROOT / "roles/domjudge/defaults/main.yml"
-        original = path.read_text()
-        try:
-            path.write_text(original.replace('domjudge_judgings_tmpfs_size: ""', 'domjudge_judgings_tmpfs_size: "3g"'))
-            parsed = yaml.safe_load(self.render("judgehost", "vm.acm2"))
-        finally:
-            path.write_text(original)
+        parsed = yaml.safe_load(self.render("judgehost", "vm.acm2", domjudge_judgings_tmpfs_size="3g"))
         for service in parsed["services"].values():
             self.assertEqual(service["tmpfs"], ["/opt/domjudge/judgehost/judgings:size=3g,exec,mode=0755"])
+
+
+class PolicyTests(unittest.TestCase):
+    def test_contest_policy(self):
+        values = yaml.safe_load((ROOT / "inventory/group_vars/domjudge.yml").read_text())
+        profile = values["domjudge_contest_settings"]
+        self.assertTrue(values["domjudge_enable_parallel_judging"])
+        self.assertEqual(values["domjudge_daemon_ids"], [1, 2, 3])
+        self.assertTrue(values["domjudge_base_url"].startswith("https://"))
+        self.assertTrue(profile["enable_ranking"])
+        self.assertEqual(profile["lazy_eval_results"], 1)
+        self.assertFalse(profile["compile_penalty"])
+        self.assertEqual(profile["penalty_time"], 20)
+        self.assertFalse(profile["adminer_enabled"])
+        self.assertFalse(profile["ip_autologin"])
+
+    def test_import_precedes_publication_and_purge(self):
+        plays = yaml.safe_load((ROOT / "playbooks/contest-day.yml").read_text())
+        self.assertTrue(plays[1]["any_errors_fatal"])
+        self.assertTrue(plays[2]["any_errors_fatal"])
+        tasks = plays[2]["tasks"][-1]
+        api = tasks["block"][0]["ansible.builtin.uri"]
+        self.assertEqual(api["follow_redirects"], "none")
+        self.assertTrue(api["validate_certs"])
+        self.assertIn("ca_path", api)
+        self.assertIn("always", tasks)
+        self.assertIn("--newer", plays[4]["tasks"][-1]["ansible.builtin.command"])

@@ -16,8 +16,7 @@
       - domjudge_tls_ca_file is file
     fail_msg: >-
       HTTPS needs {{ domjudge_tls_cert_file }}, {{ domjudge_tls_key_file }} and {{ domjudge_tls_ca_file }}
-      (the contestant image repository's pki/, ACPC_PKI_DIR; docs/domjudge.md, "HTTPS"),
-      or -e domjudge_tls_enabled=false.
+      (acpc-pki, ACPC_PKI_DIR, docs/domjudge.md under HTTPS).
   delegate_to: localhost
   become: false
   when: domjudge_tls_enabled

@@ -11,6 +11,12 @@
   hosts: domjudge_servers
   gather_facts: false
   become: true
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: "{{ domjudge_directory | default('/opt/domjudge-compose') }}/tls/ca.crt"
+      follow_redirects: none
+      validate_certs: true
+      use_proxy: false
   vars:
     smoke_contest: demo
     smoke_problem: hello
@@ -47,6 +53,10 @@
     - name: Select the SSH connection port
       ansible.builtin.import_tasks: tasks/connection.yml
   tasks:
+    - name: Require HTTPS before transmitting any credentials
+      ansible.builtin.assert:
+        that: smoke_api is match('^https://')
+
     - name: Read the initial admin password
       ansible.builtin.command:
         cmd: docker compose exec -T domserver cat /opt/domjudge/domserver/etc/initial_admin_password.secret
@@ -72,6 +82,7 @@
       no_log: true
 
     - name: Submit one solution per language
+      no_log: true
       ansible.builtin.uri:
         url: "{{ smoke_api }}/contests/{{ smoke_contest }}/submissions"
         method: POST
@@ -95,6 +106,7 @@
       register: smoke_submissions
 
     - name: Wait for each verdict
+      no_log: true
       ansible.builtin.uri:
         url: "{{ smoke_api }}/contests/{{ smoke_contest }}/judgements?submission_id={{ item.json.id }}"
         url_username: admin
@@ -123,3 +135,19 @@
       loop: "{{ smoke_judgements.results }}"
       loop_control:
         label: "{{ item.item.item.language }}"
+
+    - name: Run the DOMjudge configuration checker
+      ansible.builtin.uri:
+        url: "{{ smoke_api }}/config/check"
+        url_username: admin
+        url_password: "{{ smoke_password }}"
+        force_basic_auth: true
+        status_code: [200, 250, 260]
+      register: smoke_config
+      no_log: true
+
+    - name: Report checker warnings and stop on errors
+      ansible.builtin.assert:
+        that: smoke_config.status != 260
+        fail_msg: "DOMjudge configuration errors. Review Jury > Config checker."
+        success_msg: "{{ 'Review warnings in Jury > Config checker.' if smoke_config.status == 250 else 'Config checker clean.' }}"

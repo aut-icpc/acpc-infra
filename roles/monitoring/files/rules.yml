@@ -78,3 +78,30 @@ groups:
         expr: acpc_cert_expiry_timestamp_seconds - time() < 30 * 86400
         labels: {severity: warning}
         annotations: {summary: "The {{ $labels.endpoint }} certificate expires within 30 days (acpc-pki pki.sh check)"}
+      - alert: ContestBackupError
+        expr: acpc_pcs_backup_errors > 0
+        labels: {severity: critical}
+        annotations: {summary: "Check failed restores or backups immediately with sudo acpc-pcs"}
+      - alert: ContestBackupsPending
+        expr: acpc_pcs_backup_pending > 0
+        for: 6m
+        labels: {severity: warning}
+        annotations: {summary: "Contest PCs still have unsent backups. Check acpc-pcs."}
+      - alert: ContestPCHealth
+        expr: acpc_pcs_data_low > 0 or acpc_pcs_units_failed > 0
+        labels: {severity: warning}
+        annotations: {summary: "Check PC data space and failed units with sudo acpc-pcs"}
+      - alert: JudgeBackupStale
+        expr: absent(acpc_judge_backup_timestamp_seconds) or time() - acpc_judge_backup_timestamp_seconds > 1500
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "No completed DOMjudge backup in the last 25 minutes"}
+      - alert: JudgeOldestWait
+        expr: acpc_judge_oldest_wait_seconds > 60
+        labels: {severity: critical}
+        annotations: {summary: "An initial submission has waited more than one minute"}
+      - alert: JudgeVerdictsSlow
+        expr: acpc_judge_verdict_p95_seconds > 60 and acpc_judge_verdict_count >= 5
+        for: 30s
+        labels: {severity: warning}
+        annotations: {summary: "Initial verdict p95 over one minute in the last five minutes"}

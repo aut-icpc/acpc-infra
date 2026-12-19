@@ -2,7 +2,7 @@
 deployment_stage: test
 deployment_stage_note: >-
   TEST DEPLOYMENT, NOT FINAL. Bounded demo replays and backup load tests have passed.
-  Full reapply pending on vm.acm1–5 after the DOMjudge image release and digest updates.
+  Full reapply pending on vm.acm1–5 for DOMjudge 9.0.3, nine workers and parallel judging.
   Run site.yml and monitoring.yml. See docs/domjudge.md under Full VM reapply.
   The full opening rush, real contest data and contest checks are still pending. See README.
 

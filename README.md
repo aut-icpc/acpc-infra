@@ -2,128 +2,21 @@
 
 ## Status
 
-**Full reapply pending on vm.acm1–5.** Follow the [release and rollout checklist](docs/domjudge.md#full-vm-reapply).
-The last verified deployment used `9.0.2-acpc.2`, inventory pins `9.0.2-acpc.3`,
-and the latest DOMjudge changes still need a release. Run both `playbooks/site.yml`
-and `playbooks/monitoring.yml` after updating the image pins.
+**Test deployment.** Start with [the operations checklist](docs/readiness.md) for this week's
+release, load and failure rehearsals, and [the rollout procedure](docs/domjudge.md#full-vm-reapply).
+The table distinguishes the last recorded checks from pending inventory changes. A database wipe remains
+a separate decision.
 
-**TEST DEPLOYMENT, NOT FINAL** (`deployment_stage: test` in `inventory/group_vars/all.yml`; every
-playbook prints this). Set up so the contestant image can be tested against real servers:
-
-| VM | Runs | State |
+| Host | Last verified | Next deployment |
 | --- | --- | --- |
-| vm.acm1 | DOMjudge server, MariaDB, backups, HTTPS (TLS proxy, since 2026-12-06) | [Bounded demo benchmark](docs/domserver-measurements.md) on 2026-12-13. Full contest stress test and checks pending. |
-| vm.acm2-4 | DOMjudge judgehosts (2 each) | All six verified judging with the precompiled header on 2026-12-14. See the [acm4 incident](docs/acm4-incident.md) and [recovery steps](docs/domjudge.md#recover-a-silent-judgehost). |
-| vm.acm5 | backups (rest-server), ACPC's API with the print job list; the staff's way into the contest PCs (SSH) | **deployed 2026-12-09** (docs/control.md), backups load-tested the same day (item 6); printing to be redone by hand (item 7) |
+| acm1 | 9.0.2-acpc.2, demo contest, MariaDB, 15-minute dumps, TLS | 9.0.3 ACPC release, verified HTTPS for all clients, contest configuration and parallel judging |
+| acm2–4 | Six workers total with precompiled headers | Nine on the same guests, CPUs 1–3, GCC 14 C23/C++23, Kotlin and PyPy 3.11 |
+| acm5 | Per-team restic, API, manual PDF printing, Prometheus and Grafana | Desk registry, backup health, queue latency, new alerts and safer roster changes |
 
-Done on 2026-12-05: everything deployed; judgehosts rebooted with `isolcpus` active; the smoke test
-(`playbooks/domjudge-smoke.yml`) accepted one submission per language; the contestant image tested
-against these servers end to end (team login checked by S3, backup uploaded, C++ and Kotlin submitted
-with the image's `submit`: AC). For that test the demo contest has a team and user `team01` (the image's
-test team, same password), made through the API by hand: remove them before real use. On 2026-12-06 the
-demo contest was restarted through the API (`start_time` with `force`; it ran until 15:08 +03:30 that day;
-reopen it the same way for later tests) and the image's `submit` was judged AC in all five languages; then
-HTTPS was deployed on acm1 (item 11).
-
-### Remaining work
-
-Before any real use:
-
-1. [Release the new images and reapply all five VMs](docs/domjudge.md#full-vm-reapply).
-   Verify the World Finals 2026 compile scripts, parallel judging and 10-second team-page
-   refresh. Remove the test team `team01` after the contestant image's lab test.
-2. Contest data: import the real teams and affiliations (the same names and passwords as the contestant
-   image's team list, so its `submit` can log in), the problems, the contest and its time limits.
-   **Every new team list (a new contest day) purges all backups** (decided 2026-12-08, contestant image
-   `TODO.md` item 5): first wipe every team's repository on the backup server (item 6) and load the new
-   teams, then DOMjudge's import, then the signed list goes to the PCs, which purge their own copies.
-3. Time jury solutions on all participating workers and check their poll ages in Grafana.
-   The December 10 probe put acm4 within 3% of acm2 and acm3 ([placement](docs/domjudge.md#placement)).
-4. **Stress test** DOMjudge: every team submitting at once, judging throughput, the scoreboard under load
-   (still pending after the [December 13 demo replay](docs/domserver-measurements.md), which used one team).
-   **Updated 2026-12-14** ([replay, compiler checks and revised model](docs/judgehost-replay.md)).
-   A stays easiest and the remaining problems are shuffled. Rehearse 12 workers first for
-   that plan, then 18 prewarmed workers for overlapping easy A and B submissions. Keep acm1
-   at 4 vCPU and 8 GB. Test 21 if all teams must be able to submit simultaneously. Include
-   the [historical closing rush](docs/capacity.md#historical-openings-and-finishes).
-   The six-worker demo used one hidden team. No capacity change has been deployed.
-5. DOMjudge's config checker and the contest-day checklist (docs/domjudge.md).
-5b. No second login in the browser (decided 2026-12-07): the image's nginx sends DOMjudge's
-    `X-DOMjudge-Login` and `X-DOMjudge-Pass` for the team logged in on the PC, and role `domjudge` sets
-    `auth_methods: [xheaders]` through the API (written 2026-12-08, with the next deployment). DOMjudge's
-    login page then offers a one-click "log in" with them (it is not fully automatic).
-
-vm.acm5 (docs/control.md; deployed 2026-12-09, the stand-in S3 server removed):
-
-6. Backups: **written 2026-12-08** (role `backup_server`, docs/control.md "Backups"): restic's rest-server
-   with one XFS filesystem per team, bcrypt hashes of the teams' tokens, TLS from ACPC's CA (acpc-pki's
-   `control` certificate, made 2026-12-08). Tested: restic against a full server (the image's
-   `tests/restic-full-test.sh`), and the image's backups, restores, token logins and records against
-   rest-server and acpc-api in containers (the image's TODO.md). Deployed
-   2026-12-09; load-tested the same day (the image's `tests/rest-load-test.sh`: 70 teams every 2 minutes, 350
-   backups, none failed, 1-2 s each; all 70 at once, 15-28 s each).
-7. Printing: **redone and deployed 2026-12-10** (docs/control.md, "Printing"): the printer is on no
-   network, so a person prints by hand. DOMjudge's `acpc-print` posts each job to acpc-api on vm.acm5, which makes
-   a PDF (team, seat, file, page X of Y), enforces 100 pages per team per 24 hours and lists the jobs at
-   `/print` for the print person (icpcadmin's password; the browser's certificate warning clicked through, both
-   the user's choices). Role `printing` now only removes the 2026-12-08 CUPS queue (removed on vm.acm5). Tested on
-   the servers: DOMjudge's acpc-print (in the domserver container, as www-data) queued a job, the page refused it
-   without a login, listed it with icpcadmin's password, the PDF came out right, Done moved it to the reprint list.
-   Not yet tested: a team printing through the team page or `printfile` (needs a contest and a team login).
-7b. **A contest day:** `playbooks/contest-day.yml` (docs/control.md): backup server, DOMjudge import, the
-   signed list to every PC, in that order.
-   The servers part tested 2026-12-09 (five lists loaded); the push to PCs needs PCs vm.acm5 can reach (a lab
-   round). A PC that misses the push fetches the list from acpc-api (the image's TODO 2b), and a team still
-   logged in is logged out (decided 2026-12-09).
-
-Robustness:
-
-8. Copy DOMjudge's backups off vm.acm1 (e.g. to vm.acm5).
-9. Move the SSH settings into `/etc/ssh/sshd_config.d/`: an `openssh-server` upgrade replaced
-   `sshd_config` on acm1 on 2026-11-16.
-10. Replace the Ansible SSH key (`~/.ssh/acm_ansible`; it was sent over Telegram).
-11. **HTTPS for DOMjudge: deployed on acm1 2026-12-06** (docs/domjudge.md, "HTTPS"): a TLS proxy
-    on acm1 with a certificate from ACPC's CA, which lives in the contestant image's private repository
-    (the private repository aut-icpc/acpc-pki, keys encrypted with the PKI's own vault password, vault ID
-    `acpc-pki`). Left: renew the certificate yearly (`pki.sh check`); the judgehosts stay on HTTP.
-    A public name (last year: `daavar.ce.aut.ac.ir`) and monitoring, if wanted.
-
-Small:
-
-12. Confirm PyPy3 and Kotlin against ICPC's 2026 image (their package list does not include them).
-13. Optional: an org admin makes the GHCR packages public (Docker Hub covers it meanwhile).
-14. **Boot and login records: deployed on vm.acm5 2026-12-06; HTTPS, bcrypt hashes, heartbeats and version
-    warnings deployed 2026-12-09** (role `acpc_api`, docs/control.md, "API server"): every
-    contest PC reports each boot and each team login and logout to `acpc-api` on vm.acm5, port 8631;
-    staff run `sudo acpc-pcs` there (`--ips` for SSH). Tested on the controller
-    (`tests/test_acpc_api.py`).
-15. **Metrics, graphs and alerts: deployed 2026-12-10** ([docs/monitoring.md](docs/monitoring.md)):
-    node_exporter on every VM, DOMjudge's own metrics (read-only account `metrics`), acpc-api's `/metrics` (the PCs
-    through their heartbeats, the print queue), team backup use and certificate expiry from a textfile, Prometheus
-    and Grafana in Docker on vm.acm5 with ACPC's alert rules and an overview dashboard. On deployment every target
-    was up, all 13 rules loaded and none fired. **decide:** where alerts go (a Grafana screen in the staff room
-    today; e-mail or a messenger need the internet, which the VMs reach only through AUT's portal).
-15b. **decide: metrics from every contest PC?** Today the PCs report only through their heartbeat (every 5
-    minutes: alive, versions, clock, the copy's state). Options: (a) nothing more; (b) a few more numbers in the
-    heartbeat (load, memory and swap in use, the data area's use, failed units), turned into metrics by acpc-api:
-    a few hundred bytes per heartbeat, no new listener, 5-minute resolution; (c) node_exporter on every PC: a
-    listening port on 70 PCs (attack surface; the image's firewall would have to let vm.acm5 in on it), 70
-    scrape targets, a change to the image. Recommended: (b), only if a contest-day question needs it (e.g. "was
-    the PC that crashed out of memory?"); the logs on the stick already answer most of it afterwards.
-15c. **TODO (asked 2026-12-10, not designed): Grafana and the print job list behind a VPN** that staff reach with an
-    Xray client (v2rayN, v2rayNG, Nekoray...), so neither page is reachable from the contest or university network at
-    all, only their passwords stand in the way today. Sketch: an Xray server on vm.acm5 (Xray-core from its GitHub
-    release, pinned by sha256 like rest-server) with one inbound (e.g. VLESS over TLS with vm.acm5's certificate
-    from ACPC's CA, or Shadowsocks), one client entry per staff member, its outbound allowed only to vm.acm5's own
-    Grafana and print page; Grafana and the print page then listen on 127.0.0.1 only. Things to settle first:
-    - the print page shares acpc-api's port 8631 with the PCs' API, which must stay reachable from the contest
-      network: move `/print` to a second listener on 127.0.0.1 (a small change in acpc-api) rather than firewall it;
-    - **decide:** the protocol (VLESS/TLS, Trojan, Shadowsocks; or a WireGuard server, which Xray clients can also
-      reach through their WireGuard outbound) and how staff get their client config (a QR code per person);
-    - the print person's PC needs the client too (its OS is unknown): with the VPN the print page is no longer
-      "a browser is enough".
-    Costs: one more service and port on vm.acm5, a client on every staff device, config to hand out and revoke.
-16. When all is done: `deployment_stage: contest`.
+The [capacity evidence](docs/capacity.md) includes the measured demo, historical traffic and the
+nine-worker projection. The [incident report](docs/acm4-incident.md) explains why worker progress
+matters even when the containers are healthy. [Control operations](docs/control.md) covers roster
+changes and desk mapping. [Monitoring](docs/monitoring.md) covers alerts. Staff VPN access is deferred.
 
 Notes for running it: **AUT's portal keeps only about three devices of one account online, and the account
 owner's own laptop or phone is one of them**: a further login drops the oldest session, which can be the owner's
@@ -241,7 +134,7 @@ Run from the repository root so Ansible reads `ansible.cfg`.
 .venv/bin/ansible-playbook playbooks/site.yml --tags access,ssh,scripts --ask-become-pass
 
 # Everything, DOMjudge included:
-.venv/bin/ansible-playbook playbooks/site.yml --ask-become-pass
+.venv/bin/ansible-playbook playbooks/site.yml --vault-id acpc-pki@prompt --ask-become-pass
 ```
 
 History: acm2-5 were migrated on 2026-11-02. acm1 had been changed by hand, then an
@@ -257,7 +150,7 @@ store if persistent secrets become necessary.
 ## SSH behavior
 
 The role currently supports Debian/Ubuntu with systemd and `ssh.service`
-using `KillMode=process`. It manages these global settings:
+using `KillMode=process`. It manages these global settings in `/etc/ssh/sshd_config.d/00-acm.conf`. The role removes the old inline block and keeps the global include. The recovery timer covers the main file, drop-in and socket override.
 
 ```text
 Port 2222
@@ -283,7 +176,7 @@ retained. The server's verified public host key is registered locally for the
 new port. The local SSH alias is updated only after successful verification,
 with a backup of `~/.ssh/config`.
 
-Check mode previews the main SSH config without restarting services or creating
+Check mode previews the SSH config and drop-in without restarting services or creating
 recovery timers. It cannot prove that a new listener will be reachable.
 
 ## Recovery
@@ -305,20 +198,20 @@ never copies private keys to the servers.
 ## DOMjudge with Docker Compose
 
 `playbooks/domjudge.yml` installs Docker Engine and Compose v2 on Ubuntu 24.04
-AMD64, then deploys DOMjudge **9.0.2** from ACPC's own images
+AMD64, then deploys DOMjudge **9.0.3** from ACPC's own images
 (`docker.io/ariahm/domjudge-*`, pulled through ArvanCloud's Docker Hub mirror;
 built from the `acpc-2026` branch of aut-icpc/domjudge-2026 by tag; see the doc
 below):
 
 | Host | Services |
 | --- | --- |
-| vm.acm1 | DOMserver at `http://198.18.130.11/`, MariaDB, backups every 15 minutes |
-| vm.acm2–4 | Two judgehost containers per VM, on CPUs 1 and 2 (isolated with `isolcpus`) |
+| vm.acm1 | DOMserver at `https://198.18.130.11/`, MariaDB, backups every 15 minutes |
+| vm.acm2–4 | Three judgehost containers per VM, on CPUs 1, 2 and 3 (isolated with `isolcpus`) |
 
 acm5 is outside the DOMjudge groups. Both DOMjudge images and MariaDB are pinned
 by digest. The role also holds the Docker packages, removes apport from the
 judgehosts, gives each judgedaemon its own run user, sizes MariaDB for DOMjudge's
-config checker and checks the API reports 9.0.2 in production mode.
+config checker and checks the API reports 9.0.3 in production mode.
 `playbooks/domjudge-backup.yml` takes a backup and copies it here (`backups/`). Database passwords are generated once on acm1. Ansible retrieves the
 judgehost credential from acm1 and installs it on the workers using root-only
 files and suppressed logs. No manual secret editing is needed on a fresh install.
@@ -326,8 +219,8 @@ files and suppressed logs. No manual secret editing is needed on a fresh install
 ```sh
 .venv/bin/ansible-playbook playbooks/domjudge.yml --syntax-check
 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --check --diff
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass
+.venv/bin/ansible-playbook playbooks/domjudge.yml --vault-id acpc-pki@prompt --ask-become-pass --check --diff
+.venv/bin/ansible-playbook playbooks/domjudge.yml --vault-id acpc-pki@prompt --ask-become-pass
 ```
 
 The main `site.yml` imports this deployment. Use the standalone playbook to deploy
@@ -337,7 +230,7 @@ checks require an apply. Services restart with Docker after reboot.
 
 The DOMserver role enables [parallel judging](docs/domjudge.md#parallel-judging)
 when the admin vault is available. To preview just this setting on an existing
-server, run `.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --vault-id acpc-pki@prompt --check --diff`.
+server, run `.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --ask-become-pass --vault-id acpc-pki@prompt --check --diff`.
 Remove `--check --diff` to apply. This keeps the current workers and images.
 
 See [DOMjudge operations and versions](docs/domjudge.md) for the images,

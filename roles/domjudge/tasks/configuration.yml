@@ -1,16 +1,22 @@
 - name: Require the DOMjudge admin vault
   ansible.builtin.assert:
-    that: domjudge_admin_password_file is file
+    that:
+      - domjudge_admin_password_file is file
+      - domjudge_base_url is match('^https://')
     fail_msg: Provide domjudge-admin.vault from acpc-pki to configure the running DOMserver.
 
 - name: Manage DOMserver settings
   vars:
     domjudge_settings: >-
-      {{ (domjudge_extra_settings | default({})) |
+      {{ (domjudge_profile | default({})) | combine(domjudge_extra_settings | default({})) |
          combine({'enable_parallel_judging': domjudge_enable_parallel_judging | bool}) }}
   module_defaults:
     ansible.builtin.uri:
       url: "{{ domjudge_base_url }}api/v4/config"
+      ca_path: "{{ domjudge_directory }}/tls/ca.crt"
+      follow_redirects: none
+      validate_certs: true
+      use_proxy: false
       url_username: admin
       url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
       force_basic_auth: true
@@ -28,6 +34,13 @@
         that:
           - domjudge_current.json.enable_parallel_judging is defined
           - domjudge_current.json.auth_methods is defined
+          - domjudge_settings.keys() | difference(domjudge_current.json.keys()) | length == 0
+
+    - name: Report managed setting changes without printing credentials
+      ansible.builtin.debug:
+        msg: "Change {{ item.key }} to {{ item.value }}"
+      loop: "{{ domjudge_settings | dict2items }}"
+      when: domjudge_current.json[item.key] != item.value
 
     - name: Preview parallel judging on the running DOMserver
       ansible.builtin.debug:
@@ -35,7 +48,7 @@
       changed_when: (domjudge_current.json.enable_parallel_judging | bool) != (domjudge_enable_parallel_judging | bool)
       when: ansible_check_mode
 
-    # DOMjudge 9.0.2 saveChanges treats omitted checkboxes and auth_methods as
+    # DOMjudge 9.0.3 saveChanges treats omitted checkboxes and auth_methods as
     # unchecked. Defaults are JSON booleans, persisted checkboxes are 0 or 1.
     - name: Update settings and verify the configuration returned by DOMjudge
       ansible.builtin.uri:

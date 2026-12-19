@@ -1,6 +1,6 @@
 # Monitoring: Prometheus and Grafana for our own servers
 
-Written and deployed 2026-12-10 (README item 15). What it is for: seeing the contest's servers fail
+Written and deployed 2026-12-10 (see the operations checklist). What it is for: seeing the contest's servers fail
 before teams tell us, and knowing afterwards what failed (last year nobody could say). The SLOs it watches are
 in [capacity.md](capacity.md).
 
@@ -22,7 +22,7 @@ the judge queue long (> 12, warning) or breaching (> 30, critical: [capacity.md]
 a disk under 10% free; memory under 10%; a clock unsynchronised or off by > 0.5 s; a failed systemd unit; a
 team's backup filesystem over 90%; contest PCs silent > 12 minutes or with unsynchronised clocks; a print job
 waiting > 10 minutes; a certificate expiring within 30 days. They show in Grafana's dashboard ("Firing alerts")
-and Prometheus's `/alerts`. **Where alerts are sent is not decided** (README item 15): today someone has to look
+and Prometheus's `/alerts`. **Where alerts are sent is not decided** (see the operations checklist): today someone has to look
 at the dashboard (a screen in the staff room).
 
 ## Deploying
@@ -57,8 +57,7 @@ reach Grafana when UFW is active: `monitoring_grafana_allow_from` (staff's netwo
 
 ## Not included, on purpose
 
-- **No exporter on the contest PCs.** Whether we need metrics from every PC is undecided (README item 15b); the
-  PCs already send a heartbeat every 5 minutes, which acpc-api turns into the "PCs" metrics above.
+- **No exporter on the contest PCs.** Existing five-minute heartbeats carry health fields without additional listeners.
 - rest-server's own `--prometheus` endpoint: it would show team names and their byte counts to anyone on the
   contest network who reaches port 8443; the textfile metrics give the use that matters (per-team fullness).
 - MariaDB's exporter, container metrics (cAdvisor), Alertmanager: add when needed.
@@ -90,3 +89,20 @@ metrics, alerts and dashboard. Run from the repository root with your usual Vaul
 ansible-playbook playbooks/monitoring.yml --limit vm.acm1:vm.acm5 --tags judge_metrics --ask-become-pass --check --diff
 ansible-playbook playbooks/monitoring.yml --limit vm.acm1:vm.acm5 --tags judge_metrics --ask-become-pass
 ```
+
+
+## Pending rollout for nine workers
+
+Reapply this playbook after changing worker counts. Check all nine poll ages and test the alerts.
+The server collector reports initial submissions only for oldest wait and verdict p95. The p95
+uses completed valid judgings from the last five minutes and whole seconds. Rejudgings are excluded.
+The demo replay backdates submissions, so use its client timestamps for that test. Backup age uses
+the latest completed dump directory, not a proof of restore. Alert at 25 minutes plus two minutes
+of persistence. Verify the newest controller copy separately.
+
+PCs add available RAM, swap used, free data space, failed units and active-team backup state.
+`sudo acpc-pcs --json` shows individual measurements. The dashboard aggregates failures,
+unsent changes and low disk space. Check the affected desk in `sudo acpc-pcs`. A stale timer or
+failed restore needs attention even if a repository has room. A quiet team with no edits does
+not need a new snapshot. Never move a team with pending local changes without securing them.
+An acm5 outage takes the dashboard down too. Keep an independent check on the staff network.

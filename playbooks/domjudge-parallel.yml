@@ -1,5 +1,6 @@
 - name: Configure parallel judging on the running DOMserver
   hosts: domjudge_servers
+  become: true
   gather_facts: false
   pre_tasks:
     - name: Select the SSH port

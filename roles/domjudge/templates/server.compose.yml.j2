@@ -44,7 +44,7 @@ services:
       FPM_MAX_CHILDREN: {{ domjudge_fpm_max_children | string | to_json }}
     secrets: [mysql_root_password, mysql_password]
     ports:
-      - {{ (domjudge_listen_address ~ ':' ~ domjudge_http_port ~ ':80') | to_json }}
+      - {{ ('127.0.0.1:' ~ domjudge_backend_port ~ ':80') | to_json }}
     volumes:
       - domserver_etc:/opt/domjudge/domserver/etc
 {% if domjudge_print_enabled %}

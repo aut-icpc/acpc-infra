@@ -23,8 +23,10 @@ def main(argv):
         print("acpc-print: usage: acpc-print FILE ORIGINAL LANGUAGE USERNAME TEAMNAME LOCATION")
         return 2
     path, original, language, username, teamname, location = argv
-    conf = json.load(open(os.path.join(HERE, "acpc-print.conf")))
-    data = open(path, "rb").read(MAX_FILE + 1)
+    with open(os.path.join(HERE, "acpc-print.conf")) as f:
+        conf = json.load(f)
+    with open(path, "rb") as f:
+        data = f.read(MAX_FILE + 1)
     if len(data) > MAX_FILE:
         print("Not printed: the file is larger than 1 MB.")
         return 1
@@ -40,7 +42,8 @@ def main(argv):
             reply = json.load(r)
     except urllib.error.HTTPError as e:
         try:
-            msg = json.load(e).get("message", "")
+            with e:
+                msg = json.load(e).get("message", "")
         except ValueError:
             msg = ""
         print(f"Not printed: {msg or f'the print server answered {e.code}'}. Ask the staff.")

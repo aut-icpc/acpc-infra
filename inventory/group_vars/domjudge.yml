@@ -1,21 +1,16 @@
-# DOMjudge release the images are built from; the deployment checks that the API reports it.
-domjudge_version: "9.0.2"
-# Our images, built by aut-icpc/domjudge-2026's workflow from a tag on its acpc-2026 branch, here
-# 9.0.2-acpc.3 (DOMjudge 9.0.2 with the World Finals 2026 languages, flags and versions as in ICPC's 2026
-# image itself: gcc-14 gnu23/gnu++23, PyPy 3.11 7.3.18; run 47659155800, 2026-12-06; acpc.2: gcc 13,
-# gnu11/gnu++20, PyPy 3.9). Taken from
-# Docker Hub (public), which the VMs reach through ArvanCloud's mirror (role docker_compose); the
-# same images are on ghcr.io/aut-icpc/domjudge-2026 (private), with other digests. Change tag and
-# digests together; the run summary lists each registry's digests.
-domjudge_image_tag: "9.0.2-acpc.3"
-domjudge_domserver_image: "docker.io/ariahm/domjudge-domserver:{{ domjudge_image_tag }}@sha256:5dd683882d6f707b36c442062454652ea718957a8c55de7e3efffd93c419206d"
-domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image_tag }}@sha256:9724ad3815f0b49e79e1638fc8647ad4a96cf4aafbf442a63d8b0be4ca24e24b"
+# ACPC 2026 on DOMjudge 9.0.3. Docker Hub digests verified against GitHub Actions
+# run 50389150596 and both public tags. GHCR copies have different digests.
+domjudge_version: "9.0.3"
+domjudge_image_tag: "9.0.3-acpc.1"
+domjudge_domserver_image: "docker.io/ariahm/domjudge-domserver:{{ domjudge_image_tag }}@sha256:bc847438141d0e2eaa5312af91c3edf38b0be1d91557fb2ebb452c6458f24dae"
+domjudge_judgehost_image: "docker.io/ariahm/domjudge-judgehost:{{ domjudge_image_tag }}@sha256:076f1bb96432d5a6419084649d7b1caf2029a7973dbe2082c0c4779fd1c96b7f"
 # MariaDB 10.11 LTS; digest resolved from Docker Hub on 2026-11-03.
 domjudge_mariadb_image: "mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae"
 
 domjudge_listen_address: "{{ hostvars[domjudge_server_host].ansible_host }}"
-domjudge_http_port: 80
-domjudge_base_url: "http://{{ hostvars[domjudge_server_host].ansible_host }}:{{ domjudge_http_port }}/"
+domjudge_backend_port: 8080
+domjudge_https_port: 443
+domjudge_base_url: "https://{{ domjudge_listen_address }}:{{ domjudge_https_port }}/"
 # HTTPS for the contest PCs and staff (docs/domjudge.md, "HTTPS"): a TLS proxy on port 443 in front of the
 # DOMserver, with a certificate from ACPC's CA. The CA and the certificates live in the private repository
 # aut-icpc/acpc-pki, the keys vault-encrypted with the PKI's own vault password (vault ID acpc-pki:
@@ -27,7 +22,31 @@ domjudge_tls_ca_file: "{{ acpc_pki_dir }}/ca.crt"
 # DOMjudge's admin password (acpc-pki, vault ID acpc-pki), set by the role where it does not work yet.
 domjudge_admin_password_file: "{{ acpc_pki_dir }}/domjudge-admin.vault"
 domjudge_timezone: Asia/Tehran
-# DAEMON_ID also selects the CPU a daemon judges on: keep CPU 0 (and here 3) for the system.
-# Once the judgehosts have 8 vCPUs (docs/capacity.md, "The proposal for the hosts"): [1, 2, 3, 4, 5, 6],
-# then run with -e domjudge_allow_reboot=true between contests (isolcpus changes).
-domjudge_daemon_ids: [1, 2]
+# Three workers per existing four-vCPU guest. Keep CPU 0 for the OS and Docker.
+domjudge_daemon_ids: [1, 2, 3]
+domjudge_enable_parallel_judging: true
+# Full deployment only. The settings-only parallel play preserves the other options.
+domjudge_contest_settings:
+  lazy_eval_results: 1
+  judgehost_activated_by_default: true
+  judgehost_warning: 30
+  judgehost_critical: 60
+  compile_penalty: false
+  penalty_time: 20
+  score_in_seconds: false
+  verification_required: false
+  enable_ranking: true
+  show_pending: true
+  show_teams_submissions: true
+  show_affiliations: true
+  show_limits_on_team_page: true
+  show_compile: 1
+  allow_team_submission_download: true
+  show_language_versions: false
+  show_sample_output: false
+  show_too_late_result: false
+  show_balloons_postfreeze: false
+  ip_autologin: false
+  adminer_enabled: false
+  external_contest_sources_allow_untrusted_certificates: false
+  check_new_version: none

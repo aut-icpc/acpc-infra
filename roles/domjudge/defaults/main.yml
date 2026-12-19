@@ -10,10 +10,10 @@ domjudge_judgehost_password: ""
 domjudge_fpm_max_children: 40
 
 # HTTPS (docs/domjudge.md, "HTTPS"): an nginx container in front of the DOMserver, on the host's network,
-# terminating TLS on domjudge_https_port and passing requests to the DOMserver's HTTP port. Plain HTTP
-# stays for the judgehosts. The certificate and its key (an Ansible Vault file is decrypted on the way)
+# terminating TLS on domjudge_https_port and passing requests to the DOMserver's loopback backend.
+# Workers connect through the same HTTPS proxy as staff. The certificate and its key (an Ansible Vault file is decrypted on the way)
 # come from the controller; the CA is copied too, for the check below and for staff to import.
-domjudge_tls_enabled: false
+domjudge_tls_enabled: true
 domjudge_https_port: 443
 domjudge_tls_cert_file: ""
 domjudge_tls_key_file: ""

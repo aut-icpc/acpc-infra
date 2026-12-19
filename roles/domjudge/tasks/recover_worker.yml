@@ -1,5 +1,6 @@
 - name: Check the last poll from {{ worker_name }}
   ansible.builtin.uri: &poll
+    ca_path: "{{ domjudge_directory }}/ca.crt"
     url: "{{ domjudge_base_url }}api/v4/judgehosts?hostname={{ worker_name }}"
     url_username: "{{ domjudge_judgehost_username }}"
     url_password: "{{ domjudge_current_secret.content | b64decode | trim }}"

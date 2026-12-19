@@ -40,15 +40,28 @@
   register: ssh_override_original
   when: ssh_override_stat.stat.exists
 
+- name: Inspect the SSH drop-in
+  ansible.builtin.stat:
+    path: "{{ ssh_dropin }}"
+  register: ssh_dropin_stat
+
+- name: Read the existing drop-in
+  ansible.builtin.slurp:
+    src: "{{ ssh_dropin }}"
+  register: ssh_dropin_original
+  when: ssh_dropin_stat.stat.exists
+
 - name: Plan the final SSH configuration
   ansible.builtin.set_fact:
-    ssh_final_config: "{{ ssh_original.content | b64decode | acm_sshd_config([ssh_port]) }}"
+    ssh_final_config: "{{ ssh_original.content | b64decode | acm_sshd_base }}"
+    ssh_final_dropin: "{{ [ssh_port] | acm_sshd_dropin }}"
     ssh_final_socket: "{{ lookup('template', 'socket.conf.j2', template_vars={'ssh_listen_ports': [ssh_port]}) }}"
 
 - name: Determine whether migration is needed
   ansible.builtin.set_fact:
     ssh_needs_update: >-
       {{ ssh_final_config != (ssh_original.content | b64decode)
+         or ssh_final_dropin != (ssh_dropin_original.content | default('') | b64decode)
          or (ssh_socket.rc == 0 and
              ssh_final_socket != (ssh_override_original.content | default('') | b64decode)) }}
 
@@ -58,6 +71,14 @@
     dest: /etc/ssh/sshd_config
     owner: root
     group: root
+    mode: '0644'
+  check_mode: true
+  when: ansible_check_mode
+
+- name: Preview the SSH drop-in
+  ansible.builtin.copy:
+    content: "{{ ssh_final_dropin }}"
+    dest: "{{ ssh_dropin }}"
     mode: '0644'
   check_mode: true
   when: ansible_check_mode

@@ -65,14 +65,45 @@ class ApiTests(unittest.TestCase):
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read())
+            with e:
+                return e.code, json.loads(e.read())
 
     def records(self):
-        return [json.loads(l) for l in open(os.path.join(self.dir, "records.jsonl"))]
+        return [json.loads(line) for line in (Path(self.dir) / "records.jsonl").read_text().splitlines()]
 
     FACTS = {"machine": "525400123456", "addresses": ["10.0.2.15/24"], "version": "v1", "teams_version": "t1",
              "boot_id": "b1", "uptime": 30, "clock": {"synced": True, "offset": 0.001}, "clone": "complete",
              "pcdata": True}
+
+
+    def test_staff_map_independent_of_team_and_client(self):
+        def command(*args, check=True):
+            return subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path,
+                                   *args], text=True, capture_output=True, check=check)
+
+        self.post("/v1/boots", self.FACTS)
+        self.assertNotEqual(command("--assign", "999999", "No PC", check=False).returncode, 0)
+        walk = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path, "--walk"],
+                              input="123456 Lab A 14\n\n", text=True, capture_output=True, check=True)
+        self.assertIn("525400123456  Lab A 14", walk.stdout)
+        health = {"backup": "restore_failed", "available_mb": 1399, "swap_used_mb": -1,
+                  "data_free_mb": 32, "failed_units": 1, "password": "discard"}
+        self.post("/v1/heartbeats", dict(self.FACTS, team="team01", desk="fake", health=health),
+                  idem="heart-beat-1")
+        self.assertEqual(self.records()[-1]["desk"], "Lab A 14")
+        row, = json.loads(command("--json").stdout)
+        self.assertEqual((row["desk"], row["location"]), ("Lab A 14", "Room 2 / Seat 14"))
+        self.assertNotIn("password", row["health"])
+        self.assertNotIn("swap_used_mb", row["health"])
+        self.assertIn("restore_failed", command().stdout)
+        for key in ("backup_errors", "data_low", "units_failed"):
+            self.assertIn(f"acpc_pcs_{key} 1", api.metrics(self.store, None))
+        self.post("/v1/boots", dict(self.FACTS, machine="aaaaaa123456"), idem="other-pc-1")
+        self.assertNotEqual(command("--assign", "123456", "Anywhere", check=False).returncode, 0)
+        self.assertNotEqual(command("--assign", "aaaaaa123456", "Lab A 14", check=False).returncode, 0)
+        command("--unassign", "52:54:00:12:34:56")
+        command("--assign", "aaaaaa123456", "Lab A 14")
+        self.assertEqual(self.records()[1]["desk"], "Lab A 14")  # immutable history
 
     def test_health(self):
         with urllib.request.urlopen(self.base + "/v1/health", timeout=5) as r:
@@ -106,7 +137,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual((r[1]["team"], r[1]["location"]), ("team01", "Room 2 / Seat 14"))
         self.assertEqual(r[2]["kind"], "heartbeat")
         exp = os.path.join(self.dir, "expected.json")
-        json.dump({"image": "v1", "teams": "t1"}, open(exp, "w"))
+        Path(exp).write_text(json.dumps({"image": "v1", "teams": "t1"}))
         out = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", os.path.join(self.dir, "records.jsonl"),
                               "--expected", exp], capture_output=True, text=True, check=True).stdout
         self.assertIn("team01", out)
@@ -137,8 +168,8 @@ class TeamListTests(ApiTests):
     def setUp(self):
         self.tl_dir = tempfile.mkdtemp()
         lst, sig = os.path.join(self.tl_dir, "teams.json"), os.path.join(self.tl_dir, "teams.json.sig")
-        open(lst, "wb").write(self.LIST)
-        open(sig, "wb").write(self.SIG)
+        Path(lst).write_bytes(self.LIST)
+        Path(sig).write_bytes(self.SIG)
         self.teamlist = api.load_teamlist(lst, sig)
         real = api.make_handler
         api.make_handler = lambda auth, teams, store: real(auth, teams, store, self.teamlist)
@@ -157,7 +188,8 @@ class TeamListTests(ApiTests):
             with urllib.request.urlopen(req, timeout=5) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read())
+            with e:
+                return e.code, json.loads(e.read())
 
     def test_unsigned_or_empty_list_is_not_served(self):
         lst = os.path.join(self.tl_dir, "teams.json")
@@ -166,7 +198,7 @@ class TeamListTests(ApiTests):
         open(empty, "w").close()
         self.assertIsNone(api.load_teamlist(lst, empty))
         none = os.path.join(self.tl_dir, "none.json")
-        open(none, "w").write('{"version": "none", "teams": []}')
+        Path(none).write_text('{"version": "none", "teams": []}')
         self.assertIsNone(api.load_teamlist(none, os.path.join(self.tl_dir, "teams.json.sig")))
 
     def test_served_byte_for_byte_to_the_pcs_only(self):
@@ -195,7 +227,7 @@ class TeamListTests(ApiTests):
 
         def run(argv, **kw):
             d = os.path.dirname(argv[2])
-            calls.append((argv[3:], open(argv[2], "rb").read(), open(argv[2] + ".sig", "rb").read(), d))
+            calls.append((argv[3:], Path(argv[2]).read_bytes(), Path(argv[2] + ".sig").read_bytes(), d))
             return types.SimpleNamespace(returncode=0)
         rec.subprocess = types.SimpleNamespace(run=run)
         srv = rec.Server(self.base, 5, rec.PC_KEY_ID, PC_KEY)
@@ -256,7 +288,8 @@ class PrintTests(unittest.TestCase):
             with urllib.request.urlopen(r, timeout=5) as resp:
                 return resp.status, resp.read(), resp.headers
         except urllib.error.HTTPError as e:
-            return e.code, e.read(), e.headers
+            with e:
+                return e.code, e.read(), e.headers
 
     def job(self, text, team="team01", user=api.PRINT_USER, secret=PRINT_KEY):
         body = json.dumps({"file": base64.b64encode(text.encode()).decode(), "original": "a.cpp",
@@ -276,7 +309,7 @@ class PrintTests(unittest.TestCase):
         self.assertTrue(pdf[xref:].startswith(b"xref"))
         if shutil.which("pdfinfo"):
             p = os.path.join(self.dir, "t.pdf")
-            open(p, "wb").write(pdf)
+            Path(p).write_bytes(pdf)
             info = subprocess.run(["pdfinfo", p], capture_output=True, text=True)
             self.assertRegex(info.stdout, r"Pages:\s+3\n", info.stderr)
             self.assertIn("A4", info.stdout)
@@ -329,10 +362,10 @@ class PrintCommandTests(unittest.TestCase):
         d = tempfile.mkdtemp()
         try:
             src = os.path.join(d, "a.cpp")
-            open(src, "w").write("int main() {}\n")
+            Path(src).write_text("int main() {}\n")
             # an unreachable server: the team gets one line and a failure exit
             mod.HERE = d
-            json.dump({"url": "https://127.0.0.1:9/v1/print", "key": PRINT_KEY}, open(os.path.join(d, "acpc-print.conf"), "w"))
+            (Path(d) / "acpc-print.conf").write_text(json.dumps({"url": "https://127.0.0.1:9/v1/print", "key": PRINT_KEY}))
             if not (ROOT.parent / "acpc-pki/ca.crt").exists():
                 self.skipTest("acpc-pki's ca.crt not next to this repository")
             shutil.copy(ROOT.parent / "acpc-pki/ca.crt", os.path.join(d, "ca.crt"))

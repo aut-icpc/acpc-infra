@@ -132,7 +132,7 @@ def priority(t, existing):
     return int(max(max(recent, default=0) + 1, t + 60 * len(recent)))
 
 
-def simulate(trace, workers, fit, profile, hits, seed, warm=False, fifo=False):
+def simulate(trace, workers, fit, profile, hits, seed, warm=False, fifo=False, refresh_s=30):
     """Dispatch one judging at a time per worker. Retries depend on actual completion."""
     rng = random.Random(seed + 500000)
     arrivals = [(at, i, 0) for i, (at, _) in enumerate(trace)]
@@ -179,7 +179,7 @@ def simulate(trace, workers, fit, profile, hits, seed, warm=False, fifo=False):
             heapq.heappush(arrivals, (end + job.delay, i, k + 1))
         waits.append(now - at)
         verdicts.append(end - at)
-        screen.append(end - at + job.refresh * 30)
+        screen.append(end - at + job.refresh * refresh_s)
     return (percentile(waits), max(waits), percentile(verdicts), max(verdicts),
             percentile(screen), len(waits))
 
@@ -227,12 +227,16 @@ def settings(scenario):
                 yield profile, hits, workers, True, False
 
 
-def study(reps, scenarios=SCENARIOS):
+def study(reps, scenarios=SCENARIOS, contest=False):
     fit = calibration()
     for scenario in scenarios:
         traces = [workload(seed, scenario) for seed in range(1, reps+1)]
-        for profile, hits, workers, warm, fifo in settings(scenario):
-            outcomes = [simulate(t, workers, fit, profile, hits, s, warm, fifo)
+        configs = settings(scenario)
+        if contest:
+            configs = [(profile, .5, n, warm, False) for n in (9, 6)
+                       for profile in ("added", "pessimistic") for warm in (True, False)]
+        for profile, hits, workers, warm, fifo in configs:
+            outcomes = [simulate(t, workers, fit, profile, hits, s, warm, fifo, 10 if contest else 30)
                         for s, t in enumerate(traces, 1)]
             yield dict(scenario=scenario, profile=profile, hits=hits,
                        workers=workers, warm=warm, fifo=fifo, **summarize(outcomes))
@@ -240,6 +244,8 @@ def study(reps, scenarios=SCENARIOS):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--contest', action='store_true',
+                        help='Nine workers, or six after losing one VM. 10s refresh, 50%% PCH hits.')
     parser.add_argument('--trials', type=int, default=500)
     parser.add_argument('--scenario', choices=SCENARIOS)
     parser.add_argument('--trace-seed', type=int, help='Print one rehearsal plan instead of simulating')
@@ -249,6 +255,6 @@ if __name__ == '__main__':
     if args.trace_seed is not None:
         points = plan(args.trace_seed, args.scenario or 'burst')
     else:
-        points = study(args.trials, [args.scenario] if args.scenario else SCENARIOS)
+        points = study(args.trials, [args.scenario] if args.scenario else SCENARIOS, args.contest)
     for point in points:
         print(json.dumps(point), flush=True)

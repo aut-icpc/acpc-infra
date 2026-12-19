@@ -4,7 +4,7 @@
 # data/<team>: a full one refuses writes (rest-server answers 507) without touching the other teams.
 # XFS, not ext4: ext4 puts a root-owned lost+found at the top of every filesystem, inside the repository.
 #
-#   acpc-backup-admin load DIR     a team list (the image's live/team-list.py output, copied here by
+#   acpc-backup-admin load DIR OLD NEW SHA256  a team list (the image's live/team-list.py output, copied here by
 #                                  playbooks/contest-day.yml): DIR/teams.json (names, version) and
 #                                  DIR/server-tokens.tsv (name, token). A list with another version than the
 #                                  one loaded purges every team's backups first (each filesystem made anew);
@@ -45,10 +45,19 @@ fresh() {
 }
 
 cmd_load() {
-	local dir=${1:?usage: acpc-backup-admin load DIR} v old t tok
+	local dir=${1:?need roster directory} v old t tok
+	[ "$#" -eq 4 ] || { echo "use contest-day.yml to confirm a roster change"; exit 1; }
+	exec 9>/run/acpc-roster.lock
+	flock -n 9 || exit 1
 	v=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/teams.json")
 	[[ "$v" =~ ^[0-9a-z.-]{1,40}$ ]] || { echo "bad version in $dir/teams.json"; exit 1; }
-	old=$(cat "$VERSION" 2>/dev/null || echo none)
+	old=none
+	if [ -f "$VERSION" ]; then old=$(cat "$VERSION"); fi
+	[[ "$old" == "$2" && "$v" == "$3" && "$(sha256sum <"$dir/teams.json" | cut -d' ' -f1)" == "$4" ]] ||
+		{ echo "roster changed since preflight"; exit 1; }
+	[[ "$old" == none || "$old" == "$v" || "${v:0:15}" > "${old:0:15}" ]] ||
+		{ echo "refusing an older or conflicting team list"; exit 1; }
+	[ -s "$dir/server-tokens.tsv" ] || exit 1
 	mkdir -p "$IMG" "$DATA"
 	# the passwords file first, then the filesystems: a team is either in both or in neither
 	: >"$HT.new"
@@ -67,7 +76,7 @@ cmd_load() {
 	else
 		echo "team list $v again: passwords rewritten, backups kept"
 		cut -f1 "$dir/server-tokens.tsv" | while read -r t; do
-			[ -f "$IMG/$t.xfs" ] && mount_one "$t" || fresh "$t"
+			if [ -f "$IMG/$t.xfs" ]; then mount_one "$t"; else fresh "$t"; fi
 		done
 	fi
 	mv "$HT.new" "$HT"
@@ -83,6 +92,7 @@ cmd_purge() {
 }
 
 case "${1:-}" in
+version) if [ -f "$VERSION" ]; then cat "$VERSION"; else echo none; fi ;;
 load) shift; cmd_load "$@" ;;
 purge) cmd_purge ;;
 mount) for t in $(teams); do mount_one "$t"; done ;;

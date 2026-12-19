@@ -6,16 +6,12 @@ moved to DOMjudge **9.0.2** and our own images on 2026-12-05.
 
 ## Version and images
 
-DOMjudge **9.0.2** (14 November 2026) is the latest stable release and a security release (teams
-answering other teams' clarifications, hidden problems shown to teams, runguard `no_new_privs`,
-HTML escaping and more). 10.0 is in development only. Take 9.0.3 when it appears: patch releases
-only carry fixes.
+DOMjudge [9.0.3](https://github.com/DOMjudge/domjudge/blob/9.0.3/ChangeLog) is the
+December 17 security release. ACPC builds both images from
+[aut-icpc/domjudge-2026](https://github.com/aut-icpc/domjudge-2026).
 
-Docker Hub's official images stop at 9.0.1, and ACPC changes DOMjudge's interface, so the images
-are built from our fork, [aut-icpc/domjudge-2026](https://github.com/aut-icpc/domjudge-2026):
-
-* Branch `acpc-2026` (the default) is tag `9.0.2` plus ACPC's commits.
-* A tag on that branch named `9.0.2-acpc.<n>` runs `.github/workflows/acpc-images.yml`. It builds
+* Branch `acpc-2026` (the default) is tag `9.0.3` plus ACPC's commits.
+* A tag on that branch named `9.0.3-acpc.<n>` runs `.github/workflows/acpc-images.yml`. It builds
   with DOMjudge's own packaging scripts (`DOMjudge/domjudge-packaging`, `docker/build-domserver.sh`
   and `build-judgehost.sh`, unchanged, at a pinned commit) from a source archive of the tag made
   like DOMjudge's `make_release.sh`, and pushes to two registries:
@@ -26,13 +22,11 @@ are built from our fork, [aut-icpc/domjudge-2026](https://github.com/aut-icpc/do
   `inventory/group_vars/domjudge.yml`. Images are pinned by digest, so every judgehost runs the same
   compilers.
 
-Inventory pins `9.0.2-acpc.3` (run 47659155800, 2026-12-06), which introduced the World Finals
-2026 toolchain. The last verified deployment used `acpc.2` (run 47528606617, GCC 13 with
-GNU C11/C++20 and PyPy 3.9). See [Full VM reapply](#full-vm-reapply) for the pending release.
-Compressed sizes: domserver 174 MiB, judgehost 879 MiB (794 MiB before Kotlin), MariaDB 10.11 (pinned
-by digest) about 100 MiB: about 2.9 GiB to download for acm1-4 together. The build's check step
-printed: gcc/g++ 13.3.0-6ubuntu2~24.04, OpenJDK 21.0.8, PyPy 7.3.15, kotlinc-jvm 1.9.24, and the
-packages equal to ICPC's 2026 list.
+Inventory targets [9.0.3-acpc.1](https://github.com/aut-icpc/domjudge-2026/actions/runs/50389150596)
+at `135beadb`. The first build stopped before publication when its PCH probe closed GCC's trace
+pipe early. The replacement waits for the compiler and link step to finish. Both actual PCH use and
+the compiled program are checked. The last recorded live deployment was `9.0.2-acpc.2` with GCC 13
+and older PyPy. The World Finals 2026 scripts were introduced in `9.0.2-acpc.3`.
 
 Docker Hub refuses Iranian addresses, so Docker on the VMs pulls Docker Hub images through Iranian
 mirrors (`docker_registry_mirrors` in role `docker_compose`, which also turns on `live-restore` so a
@@ -54,17 +48,16 @@ in `/root/.docker/config.json` on each VM).
 
 | Host | Runs |
 | --- | --- |
-| vm.acm1 | DOMserver at `http://198.18.130.11/`, MariaDB (no host port), backups |
-| vm.acm2-4 | two judgedaemons each, on CPUs 1 and 2 |
+| vm.acm1 | DOMserver at `https://198.18.130.11/`, MariaDB (no host port), backups |
+| vm.acm2-4 | three judgedaemons each, on CPUs 1, 2 and 3 |
 | vm.acm5 | nothing from DOMjudge (control VM; it has the 50 GB disk) |
 
 The VMs run on different physical CPUs: acm2 and acm3 on Xeon E5-2687W v4 (3.0 GHz), acm4 on
 E5-2690 v4 (2.6 GHz), acm1 and acm5 on Xeon Gold 6148 (2.4 GHz). By base clock acm4 looked slower, but a
 single-thread probe on 2026-12-10 put it level with acm2 and acm3 (within 3%; both turbo to 3.5 GHz) and the
 Gold 6148 about 9% faster ([capacity.md](capacity.md)). Confirm with the jury's solutions timed on every
-judgehost before the contest; never judge on the Gold 6148 (it also has AVX-512, the others not). Planned:
-one 8-vCPU judgehost per E5 v4 server. Rehearse 12 judgedaemons for the shuffled set and
-18 for overlapping easy problems. See the [capacity rehearsal plan](judgehost-replay.md#campus-rehearsal).
+judgehost before the contest; never judge on the Gold 6148 (it also has AVX-512, the others not). Keep each guest at four vCPUs and leave CPU 0 available for housekeeping.
+See the [nine-worker rehearsal](readiness.md).
 
 ## What the deployment does
 
@@ -101,7 +94,7 @@ On the judgehosts:
 * Removes `apport` and sets `kernel.core_pattern = core` (`domjudge_remove_apport`). The core
   pattern is global to the kernel, so a crashing submission inside a container would otherwise be
   handed to the host's apport. DOMjudge's install guide says to remove it.
-* Sets `isolcpus=1,2` on the kernel command line (`domjudge_isolate_cpus`), as DOMjudge recommends:
+* Sets `isolcpus=1,2,3` on the kernel command line (`domjudge_isolate_cpus`), as DOMjudge recommends:
   only the judging, which is pinned there, runs on those CPUs. **It takes effect after a reboot**,
   which Ansible only does when asked: `-e domjudge_allow_reboot=true` (never during a contest).
   Until then the run reports that a reboot is pending; judging works meanwhile.
@@ -115,11 +108,8 @@ requires. The database and the DOMserver's `etc` directory are the named volumes
 
 ## Network
 
-HTTPS on port 443 for the contest PCs and staff (below, "HTTPS"); plain HTTP on port 80 stays for the
-judgehosts (`domjudge_base_url`) and the checks. The contestant image reaches DOMjudge through its own
-`contest` proxy (`contest_upstream` in the image repository), so teams never type this address.
-`domjudge_listen_address` binds the published ports to one address; ports published by Docker bypass
-UFW rules.
+Every client uses verified HTTPS on 443. The proxy uses the host network to reach the
+HTTP backend published on loopback. See [HTTPS](#https).
 
 The VMs reach the internet only through AUT's login portal: log in first
 (`./run --workflow aut-internet-login.yml`, see [running jobs](running-jobs.md)), or install the
@@ -135,7 +125,7 @@ languages and flags, built into our images (aut-icpc/domjudge-2026, branch `acpc
 | --- | --- | --- | --- |
 | C | gcc 14.2.0 | `gcc-14 -x c -g -O2 -std=gnu23 -static ... -lm` | |
 | C++ | g++ 14.2.0 | `g++-14 -x c++ -g -O2 -std=gnu++23 -static ...` | |
-| Java | OpenJDK 21.0.8 | `javac -encoding UTF-8 -sourcepath . -d .` | `-XX:+UseSerialGC -Xss64m -Xms/-Xmx` = memory limit |
+| Java | OpenJDK 21.0.8 | `javac -encoding UTF-8 -sourcepath . -d .` | `-XX:+UseSerialGC -Xss64m -Xms/-Xmx` = memory limit minus 128 MiB |
 | Kotlin | 1.9.24 | `kotlinc -d .` | the same JVM flags |
 | Python 3 | PyPy 7.3.18 (Python 3.11) | `pypy3 -m py_compile` | `pypy3` |
 
@@ -180,13 +170,13 @@ The contestant image follows the same 2026 image since 2026-12-06 (built from th
 and judge compile with the same versions and flags.
 
 Compile scripts in the database, to recognise edits (C and C++ are ACPC's, the rest DOMjudge
-9.0.2's, tag object `525f21b2`, commit `9798a810`):
+9.0.3's, ACPC source `135beadb`):
 
 | Script | SHA-256 |
 | --- | --- |
 | `judge/compile.sh` | `5355e83e19d9274a67cbff3b242c66f544d3a82bd07bf67ef0d4895b8b2b426d` |
-| `sql/files/defaultdata/c/run` (ACPC) | `09349727fb8ad45b1efd6655c3ed5db3ca1246e22c4863f52183a7a9224d5690` |
-| `sql/files/defaultdata/cpp/run` (ACPC) | `712fe29c47b874faabeba7511fec596b1ad4206112ea3962056a351d3e6044b1` |
+| `sql/files/defaultdata/c/run` (ACPC) | `3f3884ea88f289eda745b8cbdef39d5ff823243be9c040f3fceb00b9f87d85e5` |
+| `sql/files/defaultdata/cpp/run` (ACPC) | `213c2e84e4598561cc18d68dd026fcf0a02d1911ba94c2e55e4f7ba6d6bb757f` |
 | `sql/files/defaultdata/java_javac/run` | `30154689edf06de1283c2f75f4df7a30fca9a30fb6ae25eb254a66f0cbadaf54` |
 | `sql/files/defaultdata/java_javac_detect/run` | `18df43a2f3b87a70f80b400852182cc42e2360f0e2d2f9f2429af7dc1f46b269` |
 | `sql/files/defaultdata/py3/run` | `c93fe35ed64cf895e735478e6b7dd8140bef3df65659dd33a6f27fa9c78a7c74` |
@@ -201,7 +191,7 @@ Every deployment writes `/opt/domjudge-compose/versions.txt` on each VM:
 * acm1: image references and IDs, and every active compile script's DOMjudge MD5 and the SHA-256
   of each of its files as stored in the database (so edits made in the jury interface show).
 * acm2-4: image references and IDs, `compile.sh`'s SHA-256, the chroot's package list and
-  `--version` of gcc, g++, javac, java, python3, pypy3 and kotlinc inside the chroot.
+  `--version` of gcc, g++, gcc-14, g++-14, javac, java, python3, pypy3 and kotlinc inside the chroot.
 
 ```sh
 sudo cat /opt/domjudge-compose/versions.txt
@@ -212,37 +202,42 @@ sudo ./versions.sh acm-domjudge server      # on acm1
 
 ## Full VM reapply
 
-**Pending on vm.acm1–5 as of 2026-12-15.** The remote `acpc-2026` branch in
-`aut-icpc/domjudge-2026` points to `477e683e`. Its latest release tag,
-`9.0.2-acpc.3`, points to `80998edb`. The untagged commit adds a 10-second team-page
-refresh to the DOMserver and builds the C++ precompiled header into the judgehost image.
-[Parallel judging](#parallel-judging) is a separate API setting that Ansible can apply
-to the existing server.
+**Pending on all five VMs.** Follow the [operations checklist](readiness.md) on campus.
+Use the PKI vault and separate become credentials. Keep inventory in test stage. Check the
+SSH change separately with `--limit` on one VM and verify fresh access. Preview all plays.
+Stage the exact pinned images first. This change closes the old worker HTTP endpoint.
+Schedule downtime and drain and stop the old workers before applying the server changes.
 
-1. **Release both images.** Recheck the remote tags before publishing. The next available
-   tag at this check was `9.0.2-acpc.4` for `477e683e`. Pushing the tag triggers
-   `acpc-images.yml`. Wait for both images to publish, then update `domjudge_image_tag`,
-   `domjudge_domserver_image` and `domjudge_judgehost_image` together in
-   `inventory/group_vars/domjudge.yml` using the **Docker Hub** digests from the run summary.
-   Compose uses `--pull missing`. Reapplying unchanged pins will keep selecting acpc.3.
-2. **Prepare the VMs.** Arrange [image downloads](#network) on acm1–4, using the AUT
-   portal on at most two VMs at a time and logging out after each batch. Run
-   `playbooks/domjudge-backup.yml` and verify the backup before the upgrade.
-   DOMjudge retains existing database compile scripts. The December 6 plan called for a
-   fresh demo database. Treat any reset as a separate destructive operation and confirm
-   the data is still disposable first. If retaining the database, update the C and C++
-   compile scripts in the jury interface for GCC 14 and GNU C23/C++23.
-3. **Reapply all five VMs.** Preview each playbook with `--check --diff` before applying,
-   using the usual inventory credentials and `--vault-id acpc-pki@prompt`.
-   Run `playbooks/site.yml` for the base configuration, DOMserver, judgehosts and control
-   services. Then run `playbooks/monitoring.yml` separately. It is not imported by
-   `site.yml`. The current inventory still configures two judgedaemons per judgehost.
-4. **Verify before clearing the pending status.** Check the running image digests, the
-   10-second team-page refresh, parallel judging, worker poll ages and precompiled header
-   checks. Confirm GCC 14 and PyPy 7.3.18 in the worker version manifests. Run
-   `playbooks/domjudge-smoke.yml` against the demo for all five languages and verify
-   the monitoring targets and alerts. Update the README and `deployment_stage_note`
-   with what actually ran. Keep the test stage until the remaining contest checks pass.
+1. Copy and verify a backup using `playbooks/domjudge-backup.yml`. Rehearse restoring it.
+   A database reset requires a separate decision. If keeping the database, update the C and
+   C++ compile scripts explicitly through the jury interface and compare the hashes above.
+2. Run `playbooks/site.yml` and allow serial reboots on acm2–4 with
+   `-e domjudge_allow_reboot=true` to activate CPU isolation. A normal reapply never wipes
+   the database. Restart the judgehosts after any out-of-band CA change.
+3. Run `playbooks/monitoring.yml` separately. Confirm all nine poll ages and real assigned runs.
+   Use `playbooks/domjudge-smoke.yml` to test five languages and the configuration checker.
+   Check the 10-second team-page refresh, login, printing and recovery on the actual images.
+
+### Contest configuration
+
+The full server role applies the inventory policy alongside printing, xheaders and parallel
+judging. Each worker uses a single isolated CPU. Idle workers can share test cases when
+other submissions are no longer waiting. Lazy evaluation stops on a decisive failure.
+Compare both modes with the same workload.
+
+Scoring uses minutes and a 20-minute wrong-answer penalty, with no compile penalty or
+manual verification step. Review with the jury before enabling a real contest. Ranking,
+pending submissions, affiliations, problem columns and limits are visible. Compiler messages
+are shown on compile errors. Teams can recover their own submitted sources, which makes account
+isolation important. Sample diffs, late results, post-freeze balloon notifications, IP auto-login,
+Adminer and untrusted external certificates remain off. Version display stays off because the
+default C/C++ version probes call unversioned GCC 13 even though the actual scripts call GCC 14.
+Use the image Technical Notes and worker manifests. A poll warning at 30 seconds and critical
+state at 60 seconds complement the independent Prometheus check.
+
+The inventory is desired state. Read the actual settings before the first reapply, especially
+if a jury has customized verification or scoring. An older partial configuration PUT may
+have cleared unrelated checkboxes.
 
 ## Preview and deployment
 
@@ -251,10 +246,10 @@ From the repository root:
 ```sh
 .venv/bin/ansible-playbook playbooks/domjudge.yml --syntax-check
 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --check --diff
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-id acpc-pki@prompt --check --diff
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-id acpc-pki@prompt
 # when no contest is running, to activate isolcpus:
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass -e domjudge_allow_reboot=true
+.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-id acpc-pki@prompt -e domjudge_allow_reboot=true
 ```
 
 Check mode previews packages and files and checks the host prerequisites. It skips credential
@@ -277,56 +272,34 @@ reads the admin API, skips unchanged settings and checks the response after writ
 It does not pull images or restart services.
 
 ```sh
-.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --vault-id acpc-pki@prompt --check --diff
-.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --vault-id acpc-pki@prompt
+.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --ask-become-pass --vault-id acpc-pki@prompt --check --diff
+.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --ask-become-pass --vault-id acpc-pki@prompt
 ```
 
 For a sequential comparison or rollback, append `-e domjudge_enable_parallel_judging=false`.
 Set the variable in inventory to keep that override across deployments.
 
 The full server deployment manages this option alongside printing and login methods
-when the admin vault is present. DOMjudge 9.0.2 clears omitted checkboxes and login
+when the admin vault is present. DOMjudge 9.0.3 clears omitted checkboxes and login
 methods on a configuration PUT. Both paths preserve the current values of those
 fields unless explicitly managed. Review any settings cleared by earlier deployments
 in the jury interface. The role cannot infer their earlier values.
 
 ## HTTPS
 
-Since 2026-12-06 (`domjudge_tls_enabled`). Without it, a team's DOMjudge password, which is also its S3
-and backup key, would cross the lab network in clear text: from `submit` and from the login page.
+The nginx TLS container listens on the inventory address at port 443 and reaches DOMserver
+through `127.0.0.1:8080`. The old deployment exposed port 80. The new one publishes no
+HTTP port on a campus address. Verify this from a second host after deployment.
+Contestant nginx listens only on loopback and checks the name `judge.acpc.internal`
+against the ACPC CA before forwarding requests. It communicates the original browser
+scheme and port. The proxy leaves streaming event feeds unbuffered.
 
-- **How:** an nginx container (`tls` in `compose.yml`, `domjudge_tls_image`, pinned) on the host's
-  network terminates TLS on `domjudge_listen_address:443` and passes requests to the DOMserver's port 80.
-  The DOMserver sees them come from the Docker gateway, which its start script already trusts as a proxy,
-  so it takes the client's address and scheme from `X-Forwarded-*`. The contest PCs' nginx sends the
-  scheme the team's browser used (`http://contest` or `https://contest`), so DOMjudge's links keep it;
-  anyone else is taken as HTTPS. The event feed is not buffered.
-- **The contest PCs** keep using `http://contest` on the PC itself. Only the PC's nginx talks to acm1,
-  over TLS, and it accepts only a certificate from ACPC's CA with the name `judge.acpc.internal`.
-  Otherwise it sends nothing and the team sees an error (502).
-- **The certificate** comes from ACPC's own CA, kept in the private repository **aut-icpc/acpc-pki**
-  (its README has the procedures): `ca.crt`, `judge.crt`, and their keys encrypted
-  with **the PKI's own vault password** (vault ID `acpc-pki`; not anyone's personal vault, which holds
-  their own logins). Not here: this repository is public, and the certificate
-  names acm1's address. The playbook reads it from a checkout next to this repository (`../acpc-pki`), or
-  from `ACPC_PKI_DIR`. It copies the certificate, its key (decrypted
-  on the way, root-only on acm1) and the CA to `/opt/domjudge-compose/tls/`.
-- **Checks on every run:** the certificate must match acm1's address and be valid for 14 more days;
-  after start, `api/v4/info` must answer over HTTPS with the certificate checked against the CA.
-- **Judgehosts** stay on HTTP (`domjudge_base_url`): their traffic stays on the server network and carries
-  only the judgehost account, not team passwords. Moving them to HTTPS needs the CA inside the judgehost
-  image (not done).
-- **Tested** (2026-12-06, rootless podman, the rendered configuration with nginx 1.30 and the contestant
-  image's nginx, a throwaway CA): the right certificate passes, with `Host`, scheme, port and the client's
-  address handed on; an impostor certificate or a wrong name gives the PC a 502; plain HTTP on 443 gets
-  400. **Deployed on acm1 2026-12-06** (the DOMserver and MariaDB kept running; only `tls` started):
-  `api/v4/info` answers over HTTPS with the certificate checked against the CA, by address and by
-  `judge.acpc.internal`, and is refused without the CA; HTTP still answers. A request as the contest PCs'
-  nginx sends it (`Host: contest`, the browser's scheme) gets DOMjudge's links with that scheme
-  (`http://contest/api/doc`; the login redirect to `http://contest/login`).
-- **Costs:** a second container on acm1 and one more image to pull (nginx, about 20 MB); a certificate to
-  renew yearly. Port 80 stays open, so DOMjudge is still reachable over HTTP from the network: the contest
-  PCs' firewall allows only 443, and staff should use `https://`.
+Admin, monitoring and smoke-test calls trust the ACPC CA. The judgehost mounts the CA
+read-only at the worker container's system bundle path, outside the submission chroot.
+This intentionally restricts that bundle to the contest CA. Verify PHP cURL in the running
+worker, including rejection of an untrusted peer. The CA is never installed system-wide on
+the VM. The controller reads the CA from the adjacent private acpc-pki checkout when importing.
+The server role checks address, certificate lifetime and HTTPS reachability.
 
 Procedures (the PKI's vault password in a file only for the session):
 

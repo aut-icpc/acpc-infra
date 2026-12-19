@@ -11,6 +11,14 @@
     dest: "{{ ssh_recovery.path }}/sshd_config"
     mode: '0600'
 
+- name: Save the previous SSH drop-in
+  ansible.builtin.copy:
+    src: "{{ ssh_dropin }}"
+    dest: "{{ ssh_recovery.path }}/dropin"
+    remote_src: true
+    mode: preserve
+  when: ssh_dropin_stat.stat.exists
+
 - name: Save the previous socket override
   diff: false
   ansible.builtin.copy:
@@ -28,6 +36,11 @@
       #!/bin/sh
       set -eu
       install -m 0644 {{ ssh_recovery.path }}/sshd_config /etc/ssh/sshd_config
+      {% if ssh_dropin_stat.stat.exists %}
+      install -m {{ ssh_dropin_stat.stat.mode }} {{ ssh_recovery.path }}/dropin {{ ssh_dropin }}
+      {% else %}
+      rm -f {{ ssh_dropin }}
+      {% endif %}
       {% if ssh_override_stat.stat.exists %}
       install -m {{ ssh_override_stat.stat.mode }} {{ ssh_recovery.path }}/socket.conf {{ ssh_socket_override }}
       {% else %}
@@ -67,9 +80,23 @@
       register: ssh_ufw_allow
       changed_when: "'Rule added' in ssh_ufw_allow.stdout or 'Rules updated' in ssh_ufw_allow.stdout"
 
+    - name: Ensure the drop-in directory exists
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d
+        state: directory
+        mode: '0755'
+
     - name: Configure both the current and desired ports during migration
       ansible.builtin.copy:
-        content: "{{ ssh_original.content | b64decode | acm_sshd_config(ssh_transition_ports) }}"
+        content: "{{ ssh_transition_ports | acm_sshd_dropin }}"
+        dest: "{{ ssh_dropin }}"
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Remove legacy global settings and include the drop-in
+      ansible.builtin.copy:
+        content: "{{ ssh_final_config }}"
         dest: /etc/ssh/sshd_config
         owner: root
         group: root
@@ -105,8 +132,8 @@
 
     - name: Configure only the final SSH port
       ansible.builtin.copy:
-        content: "{{ ssh_final_config }}"
-        dest: /etc/ssh/sshd_config
+        content: "{{ ssh_final_dropin }}"
+        dest: "{{ ssh_dropin }}"
         owner: root
         group: root
         mode: '0644'

@@ -11,13 +11,25 @@ SQL = """
 START TRANSACTION READ ONLY;
 SELECT COUNT(*) - COUNT(starttime), COUNT(starttime), UNIX_TIMESTAMP()
 FROM queuetask;
+SELECT COALESCE(FLOOR(GREATEST(0, UNIX_TIMESTAMP() - MIN(s.submittime))), 0)
+FROM queuetask q JOIN judging j USING (judgingid) JOIN submission s USING (submitid)
+WHERE q.starttime IS NULL AND j.rejudgingid IS NULL;
+SELECT FLOOR(GREATEST(0, j.endtime - s.submittime))
+FROM judging j JOIN submission s USING (submitid)
+WHERE j.valid=1 AND j.rejudgingid IS NULL AND j.endtime >= UNIX_TIMESTAMP() - 300
+ORDER BY 1;
+SELECT 'workers';
 SELECT hostname, COALESCE(FLOOR(polltime), 0), enabled FROM judgehost;
 COMMIT;
 """
 
 
 def render(data, expected):
-    counts, *rows = data.splitlines()
+    counts, oldest, *samples = data.splitlines()
+    split = samples.index("workers")
+    rows = samples[split + 1:]
+    verdicts = [int(x) for x in samples[:split]]
+    p95 = verdicts[(95 * len(verdicts) - 1) // 100] if verdicts else 0
     waiting, active, now = map(int, counts.split('\t'))
     workers = {}
     for row in rows:
@@ -30,6 +42,9 @@ def render(data, expected):
         f'acpc_judge_queued {waiting}',
         '# TYPE acpc_judge_active gauge',
         f'acpc_judge_active {active}',
+        f'acpc_judge_oldest_wait_seconds {int(oldest)}',
+        f'acpc_judge_verdict_p95_seconds {p95}',
+        f'acpc_judge_verdict_count {len(verdicts)}',
         '# TYPE acpc_judge_last_poll_seconds gauge',
     ]
     # A missing or disabled expected worker gets zero so it cannot silently disappear.
@@ -49,6 +64,9 @@ def main(directory, project, *expected):
         'exec mariadb --user=domjudge --batch --skip-column-names domjudge'
     ], input=SQL, capture_output=True, text=True, timeout=8, check=True).stdout
     metrics = render(data, expected)
+    backups = Path("/var/backups/domjudge")
+    last = max((p.stat().st_mtime for p in backups.glob("[0-9]*-[0-9]*/SHA256SUMS")), default=0)
+    metrics += f"acpc_judge_backup_timestamp_seconds {int(last)}\n"
     with tempfile.NamedTemporaryFile(dir=directory, delete=False, mode='w') as stream:
         stream.write(metrics)
         os.fchmod(stream.fileno(), 0o644)

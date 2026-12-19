@@ -22,8 +22,13 @@ def render(name, **extra):
 class MonitoringTests(unittest.TestCase):
     def test_queue_and_missing_workers(self):
         collector = runpy.run_path(str(ROOT / "roles/monitoring/files/acpc-judge-metrics"))
-        output = collector["render"]("24\t6\t1000\na\t999\t1\nb\t997\t0\nextra\t1\t1", ["a", "b", "c"])
+        output = collector["render"]("24\t6\t1000\n72\n12\n21\nworkers\na\t999\t1\nb\t997\t0\nextra\t1\t1", ["a", "b", "c"])
         self.assertIn("acpc_judge_queued 24", output)
+        self.assertIn("acpc_judge_oldest_wait_seconds 72", output)
+        self.assertIn("acpc_judge_verdict_p95_seconds 21", output)
+        self.assertIn("acpc_judge_verdict_count 2", output)
+        idle = collector["render"]("0 0 1000\n0\nworkers".replace(" ", "\t"), [])
+        self.assertIn("acpc_judge_verdict_count 0", idle)
         self.assertIn("acpc_judge_active 6", output)
         self.assertIn("acpc_judge_sample_seconds 1000", output)
         for name, value in [("a", 999), ("b", 0), ("c", 0)]:

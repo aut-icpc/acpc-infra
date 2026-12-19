@@ -1,5 +1,7 @@
 # DOMjudge load tests and sizing decision, December 13–14, 2026
 
+**Historical study.** The [nine-worker plan](capacity.md) supersedes these sizing recommendations.
+
 **December 15 update. Rehearse 12 active judgedaemons for the planned shuffle.**
 A stays easiest and the second easiest problem can land anywhere else. In this study
 “B” denotes that second easy workload. The shuffled scenario spreads its first attempts
@@ -300,12 +302,10 @@ attempt times in contest seconds, target verdicts, tests and retry delays. It se
    expired-demo replay offset. Record client POST and page times separately from server queue
    and verdict times. Check every submission ID, expected verdict and test count.
 3. Compare cold and prewarmed openings. Verify each worker has run each problem before a warm
-   trial. Start with 12 workers for the planned shuffle. Replay the [historical opening
-   and closing windows](capacity.md#historical-openings-and-finishes) and check when teams
-   actually find the second easy problem. Repeat the overlapping and simultaneous workloads on the proposed 18-worker layout,
-   then 21 if available, checking per-worker jury timings under concurrency, CPU steal,
-   memory, disk waits, PHP-FPM saturation and DB load. Test the reduced capacity separately
-   with 12 or 14 workers available from the start. A mid-run outage needs a separate drill.
+   trial. Run the shuffled, overlapping and simultaneous workloads on nine, then six workers.
+   Replay opening, peak, closing and rejudging workloads. Measure CPU contention, timings and
+   the effect of parallel judging. A mid-run outage needs a separate drill.
+
 4. Evaluate the four queue and verdict limits per trial, plus page and submission p95 ≤ 2 s,
    submission p99 ≤ 3 s, visible verdict p95 ≤ 75 s, zero 5xx, lost submissions, internal
    errors or incorrect verdicts. Check the queue drains and all workers still poll. Preserve

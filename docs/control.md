@@ -25,35 +25,54 @@ acpc-pki (its README).
 
 ## A contest day: `playbooks/contest-day.yml`
 
-Every new team list purges every team's backups, everywhere (decided 2026-12-08): a restore never meets
-a backup made with another password. The list is the contestant image's `live/team-list.py make` output
-(`build/teams/<version>/` there: the signed `teams.json` for the PCs, `server-tokens.tsv`, DOMjudge's
-`domjudge-teams.json` and `domjudge-accounts.json`). The playbook, in order:
+**Changing days deletes all team backups and forces logout.** Run only between sessions.
+Prepare a private signed directory with the matching image checkout and `live/team-list.py make`.
+The same tool's `check DIR` validates the signature, names, UIDs, seats, password hashes,
+derived tokens and DOMjudge imports. Preview from this repository:
 
-1. **servers:** `acpc-backup-admin load` on this VM: rest-server's passwords file (bcrypt hashes of each
-   team's token), and with a new version every team's filesystem made anew; acpc-api gets the seats and
-   what `acpc-pcs` should expect (`-e expected_image=...`).
-2. **domjudge:** DOMjudge's team and account import (same names and passwords). Teams of an older list
-   stay in DOMjudge: disable them there or start a new contest.
-3. **pcs:** the signed list to every PC acpc-api heard of in the last day (`-e pcs_since=2h`), as root
-   through this VM. Each PC purges its own backups when the version is new, and **a team still logged in
-   is logged out** (`acpc-teams install --force`; decided 2026-12-09: passwords never change during a
-   contest, so a new list only comes between contest days). Then `acpc-pcs`: every PC should show the new
-   list within 5 minutes (heartbeats).
+```sh
+roster=../icpc-image/build/teams/VERSION
+ansible-playbook playbooks/contest-day.yml --tags servers --check -e team_list="$roster" --ask-become-pass
+```
 
-**A PC that missed the push** (off, or unreachable) fetches the list itself: acpc-api serves the signed
-list step 1 gave it (`GET /v1/teamlist`, the PCs' key) and names its version in every reply to a boot or a
-heartbeat; a PC with an older version fetches it and installs it the same way (signature checked, team
-logged out). It takes **only a newer version** (versions are times): a signed old list replayed by whoever
-holds or fakes this server would otherwise roll a PC back and purge its backups. The cost: a wrong list
-loaded here spreads to every PC by itself within 5 minutes; load the right one (a newer version) to undo
-it.
+Check the roster count, versions and impact. Replace VERSION with the selected directory name,
+and IMAGE with the version displayed by the release. Publish once, then push any missed PCs:
 
 ```sh
 ../acpc-pki/pki.sh ssh-add ansible-root -t 8h
-.venv/bin/ansible-playbook playbooks/contest-day.yml -e team_list=../icpc-image/build/teams/VERSION \
-    -e expected_image=VERSION --ask-become-pass --vault-id acpc-pki@prompt
+ansible-playbook playbooks/contest-day.yml -e team_list="$roster" -e confirm_roster=VERSION -e expected_image=IMAGE --ask-become-pass --vault-id acpc-pki@prompt
+ansible-playbook playbooks/contest-day.yml --tags pcs -e team_list="$roster" --ask-become-pass
 ```
+
+The `servers` and `domjudge` tags each include the entire server operation. Do not use either
+to load a benchmark roster into an active contest. The playbook rejects older or conflicting
+timestamps, requires the exact new version, and refuses server changes in contest stage.
+Only the already published digest can be pushed with `--tags pcs`. PCs verify signatures
+and require a later timestamp. The heartbeat also picks up changes within about five minutes.
+
+1. Import teams then accounts over verified HTTPS. Stop on failure before touching backups.
+   Disable obsolete accounts separately. The import does not delete them.
+2. Reload the backup server, rechecking the version before any purge. Publish the signed list,
+   restart the API and check health. An identical version keeps backups.
+3. Push through the control VM. Verify all desk, team, image and roster columns with `sudo acpc-pcs`.
+
+The services do not share a transaction. A failed account import can leave updated teams in
+DOMjudge. A failure after the purge can leave rest-server stopped or PCs on the previous list.
+Keep teams out, inspect server state, fix the failure, and rerun the same verified directory.
+Never generate another version just to retry. Once verified, set the deployment stage to contest.
+
+## Map physical desks
+
+On acm5 run `sudo acpc-pcs --walk` and walk the lab with the terminal open. Enter one line
+such as `A1B2C3 Lab 2 / 14` per PC, using the login screen's six hex digits. A blank line ends
+the session. One-off commands are `sudo acpc-pcs --assign A1B2C3 "Lab 2 / 14"` and
+`sudo acpc-pcs --unassign A1B2C3`. If a suffix is ambiguous use the full MAC from
+`acpc-record id` on the PC. An unreported PC must first send a boot record or heartbeat.
+
+The local staff command updates `/var/lib/acpc-api/locations.json` atomically and refuses
+duplicate desks. Keep a private copy with the setup records. The API stamps new records with
+the desk known then. The live table always uses the current mapping. A team's roster location
+is separate. Reassigning hardware never changes passwords, print destinations or backups.
 
 ## Backups: restic's rest-server (role `backup_server`)
 

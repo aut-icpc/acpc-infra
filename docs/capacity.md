@@ -1,16 +1,25 @@
 # Judging capacity: the opening rush (SLOs and sizing)
 
-**Rehearsal plan, December 15.** A stays easiest. Shuffle the remaining problems so the
-second easiest has no fixed letter. Start with **12 active judgedaemons** for 70 teams.
-The [revised study](judgehost-replay.md#projecting-to-70-teams) found zero queue or verdict
-misses in 500 shuffled openings per profile at 12 cold workers and a 50% C++ precompiled
-header hit rate. The model assumes teams submit the second easy problem in minutes 6–12.
-Shuffling alone cannot guarantee that timing.
+**December 18 decision.** Use nine active workers on the three existing four-vCPU guests,
+three isolated cores and one housekeeping CPU per guest, with parallel judging on. Keep acm1
+at four vCPUs and 8 GB. The 12/18/21 layouts in the earlier study are sensitivity cases.
+Rehearse the [current plan](readiness.md) with nine and with six after losing one VM.
 
-**18 prewarmed judgedaemons** is the stress-test candidate for an easy B found quickly
-enough to overlap A (minutes 5–8 versus 4–6). Each daemon uses one isolated judging core.
-Allow additional CPU capacity for the OS and containers. Twelve workers can miss the
-overlapping burst limits. Both layouts need live tests. Keep [acm1 at 4 vCPU and 8 GB](domserver-measurements.md).
+Run `python3 tools/capacity/rush_audit.py --contest --trials 500` for the
+[offline projection](../tools/capacity/nine-2026-12-18.jsonl), 50% C++ header hits,
+ten-second refresh. Warm workers, median per-contest p95 in seconds and trials exceeding any
+queue or verdict target:
+
+| Scenario | Fitted wait / verdict | Fitted misses | Pessimistic wait / verdict | Pessimistic misses |
+|---|---|---|---|---|
+| A first, second easy problem spread over minutes 6–12 | 4.67 / 29.80 | 9/500 | 7.16 / 33.29 | 40/500 |
+| Easy problems overlap | 83.65 / 97.69 | 500/500 | 101.58 / 117.28 | 500/500 |
+| Simultaneous A | 65.99 / 76.08 | 500/500 | 86.51 / 100.63 | 500/500 |
+
+All shuffled misses above were individual waits over 60 seconds. With one VM lost the fitted
+shuffled case missed in 483/500 trials. These are synthetic inputs calibrated on earlier demos.
+The model serializes each submission, omits shared-core contention and cannot establish the effect
+of parallel judging. Measure actual overhead, problem size and arrival timing on campus.
 
 ## Historical openings and finishes
 

@@ -3,7 +3,8 @@
     that:
       - domjudge_component in ['server', 'judgehost']
       - domjudge_version is match('^[0-9]+\.[0-9]+\.[0-9]+$')
-      - domjudge_base_url is match('^https?://.+/$')
+      - domjudge_tls_enabled | bool
+      - domjudge_base_url is match('^https://.+/$')
       - domjudge_directory is match('^/[a-zA-Z0-9/_-]+$')
       - domjudge_project_name is match('^[a-z0-9][a-z0-9_-]+$')
       - groups.domjudge_servers == [domjudge_server_host]
@@ -127,6 +128,12 @@
 
 - name: Validate and converge containers
   when: not ansible_check_mode
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: "{{ domjudge_directory }}/{{ 'tls/' if domjudge_component == 'server' else '' }}ca.crt"
+      use_proxy: false
+      follow_redirects: none
+      validate_certs: true
   block:
     - name: Validate Compose configuration
       ansible.builtin.command: docker compose --project-name {{ domjudge_project_name }} config --quiet
@@ -147,7 +154,7 @@
         cmd: >-
           docker compose --project-name {{ domjudge_project_name }} --progress plain
           up --detach --wait --wait-timeout {{ domjudge_wait_timeout }} --pull missing
-          {{ '--force-recreate' if (domjudge_worker_secret.changed | default(false)) else '' }}
+          {{ '--force-recreate' if (domjudge_worker_secret.changed | default(false) or domjudge_worker_ca.changed | default(false)) else '' }}
         chdir: "{{ domjudge_directory }}"
       register: domjudge_compose_up
       changed_when: >-
@@ -164,19 +171,7 @@
         domjudge_component == 'server' and domjudge_tls_enabled and
         (domjudge_tls_files.changed | default(false) or domjudge_tls_conf.changed | default(false))
 
-    - name: Verify the API over HTTPS, the certificate checked against ACPC's CA
-      ansible.builtin.uri:
-        url: "https://{{ domjudge_listen_address }}:{{ domjudge_https_port }}/api/v4/info"
-        ca_path: "{{ domjudge_directory }}/tls/ca.crt"
-        validate_certs: true
-        status_code: 200
-      register: domjudge_api_tls
-      retries: 12
-      delay: 5
-      until: domjudge_api_tls.status | default(0) == 200
-      when: domjudge_component == 'server' and domjudge_tls_enabled
-
-    - name: Verify the public API
+    - name: Verify the public API over HTTPS
       ansible.builtin.uri:
         url: "{{ domjudge_base_url }}api/v4/info"
         status_code: 200
@@ -239,9 +234,10 @@
       no_log: true
       when: domjudge_component == 'server' and domjudge_admin_login.status | default(200) == 401
 
-    - name: Configure parallel judging, printing and login methods
+    - name: Configure contest policy, parallel judging, printing and login methods
       ansible.builtin.include_tasks: configuration.yml
       vars:
+        domjudge_profile: "{{ domjudge_contest_settings }}"
         domjudge_extra_settings:
           print_command: "{{ (domjudge_print_dir ~ '/acpc-print [file] [original] [language] [username] [teamname] [location]') if (domjudge_print_enabled and domjudge_print_key_file is file) else '' }}"
           auth_methods: "{{ domjudge_auth_methods }}"
@@ -289,6 +285,7 @@
       until: >-
         domjudge_registered_worker.status | default(0) == 200 and
         domjudge_registered_worker.json | default([]) | length == 1 and
+        domjudge_registered_worker.json[0].enabled and
         domjudge_registered_worker.json[0].polltime is not none and
         now().strftime('%s') | int - domjudge_registered_worker.json[0].polltime | float < 60
       retries: 12

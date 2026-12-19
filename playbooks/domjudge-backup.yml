@@ -5,10 +5,16 @@
   hosts: domjudge_servers
   gather_facts: false
   become: true
+  vars:
+    backup_path: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}/{{ domjudge_backup.stdout_lines | last | basename }}"
   pre_tasks:
     - name: Select the SSH connection port
       ansible.builtin.import_tasks: tasks/connection.yml
   tasks:
+    - name: This playbook takes a real backup
+      ansible.builtin.assert:
+        that: not ansible_check_mode
+
     - name: Take a backup now
       ansible.builtin.command: /usr/local/sbin/domjudge-backup
       register: domjudge_backup
@@ -19,15 +25,34 @@
         paths: "{{ domjudge_backup.stdout_lines | last }}"
       register: domjudge_backup_files
 
+    - name: Keep credentials and submissions private on the controller
+      ansible.builtin.file:
+        path: "{{ backup_path }}"
+        state: directory
+        mode: '0700'
+      delegate_to: localhost
+      become: false
+
     - name: Copy them to the controller
       ansible.builtin.fetch:
         src: "{{ item.path }}"
-        dest: "{{ playbook_dir }}/../backups/{{ inventory_hostname }}/{{ domjudge_backup.stdout_lines | last | basename }}/"
+        dest: "{{ backup_path }}/"
         flat: true
       loop: "{{ domjudge_backup_files.files }}"
       loop_control:
         label: "{{ item.path | basename }}"
 
+    - name: Verify the fetched backup on the controller
+      ansible.builtin.command:
+        cmd: "{{ item }}"
+        chdir: "{{ backup_path }}"
+      loop:
+        - sha256sum --strict -c SHA256SUMS
+        - gzip -t domjudge.sql.gz secrets.tar.gz domserver-etc.tar.gz
+      delegate_to: localhost
+      become: false
+      changed_when: false
+
     - name: Report where the backup is
       ansible.builtin.debug:
-        msg: "Copied to backups/{{ inventory_hostname }}/{{ domjudge_backup.stdout_lines | last | basename }}/ (check with sha256sum -c SHA256SUMS)."
+        msg: "Copied to backups/{{ inventory_hostname }}/{{ domjudge_backup.stdout_lines | last | basename }}/ and verified."

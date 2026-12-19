@@ -1,3 +1,12 @@
+- name: Install the ACPC CA for the worker and its API checks
+  ansible.builtin.copy:
+    src: "{{ domjudge_tls_ca_file }}"
+    dest: "{{ domjudge_directory }}/ca.crt"
+    owner: root
+    group: root
+    mode: '0644'
+  register: domjudge_worker_ca
+
 - name: Read the existing judgehost credential from acm1
   ansible.builtin.command:
     cmd: docker compose --project-name {{ domjudge_project_name }} exec -T domserver cat /opt/domjudge/domserver/etc/restapi.secret
