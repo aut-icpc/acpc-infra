@@ -187,3 +187,38 @@ class PolicyTests(unittest.TestCase):
         self.assertIn("ca_path", api)
         self.assertIn("always", tasks)
         self.assertIn("--newer", plays[4]["tasks"][-1]["ansible.builtin.command"])
+        inventory = next(t["ansible.builtin.add_host"] for t in plays[3]["tasks"] if "ansible.builtin.add_host" in t)
+        self.assertIn("StrictHostKeyChecking=yes", inventory["ansible_ssh_common_args"])
+        self.assertIn("pc_keys.path", inventory["ansible_ssh_common_args"])
+
+    def test_control_checks_trust_ca(self):
+        for path in ["roles/backup_server/tasks/main.yml", "playbooks/contest-day.yml",
+                     "roles/acpc_api/tasks/main.yml"]:
+            text = (ROOT / path).read_text()
+            self.assertIn("/etc/acpc-backup/ca.crt", text)
+            self.assertNotIn("validate_certs: false", text)
+            self.assertNotIn("ca_path: /etc/acpc-backup/server.crt", text)
+
+
+    def test_backup_admin_lock_and_manual_purge_confirmation(self):
+        script = (ROOT / "roles/backup_server/files/acpc-backup-admin").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            script = script.replace("/etc/acpc-backup/admin.conf", str(base / "admin.conf"))
+            script = script.replace("/run/acpc-roster.lock", str(base / "lock"))
+            (base / "teams-version").write_text("2026.12.19-0200")
+            def invoke(stage, *args):
+                (base / "admin.conf").write_text(f"ROOT={d}\nSTAGE={stage}\n")
+                # No service or filesystem operations are allowed in this fixture.
+                blocked = "systemctl() { echo forbidden; exit 99; }\n"
+                return subprocess.run(["bash", "-c", blocked + script, "admin", *args],
+                                      capture_output=True, text=True)
+            self.assertEqual(invoke("test", "preflight").returncode, 0)
+            for stage in ("contest", "", "unexpected"):
+                self.assertEqual(invoke(stage, "version").stdout.strip(), "2026.12.19-0200")
+                for command in ("preflight", "load", "purge"):
+                    result = invoke(stage, command, "2026.12.19-0200")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("locked", result.stdout)
+            self.assertIn("Refusing purge", invoke("test", "purge").stdout)
+            self.assertIn("Refusing purge", invoke("test", "purge", "stale").stdout)

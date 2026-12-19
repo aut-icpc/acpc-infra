@@ -14,7 +14,7 @@
 
 The replies to boots and heartbeats name the team list's version ("teams_version"): a PC with an older one
 fetches it from /v1/teamlist and installs it (the image's acpc-record and acpc-teams, which check the
-signature and take only a newer version: TODO 2b, decided 2026-12-09). The list is TEAMS as
+signature and take only a newer version: docs/control.md). The list is TEAMS as
 contest-day.yml copied it, with its signature TEAMS_SIG; the server serves both byte for byte.
 
 HTTPS (vm.acm5's certificate from ACPC's CA), HTTP Basic authentication. The server keeps only bcrypt
@@ -382,6 +382,9 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                 if health.get("backup") in ("ok", "starting", "pending", "stale", "backup_failed",
                                              "restore_failed", "restore_degraded", "unknown"):
                     out["health"]["backup"] = health["backup"]
+            key = j.get("ssh_host_key")
+            if isinstance(key, str) and re.fullmatch(r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}", key):
+                out["ssh_host_key"] = key
             if "event" in j:
                 out["event"] = j["event"]
             return out
@@ -485,6 +488,9 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             if path == "/v1/logins":
                 if rec.get("event") not in ("login", "logout"):
                     return self.err(400, "bad_request", "Bad request.")
+                # Team-authenticated requests cannot establish a machine's identity or health.
+                rec.pop("ssh_host_key", None)
+                rec.pop("health", None)
                 rec.update(kind="login", team=by, location=teams.get(by, {}).get("location", ""))
             else:
                 rec.pop("event", None)

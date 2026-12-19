@@ -1,16 +1,20 @@
 # The control VM (vm.acm5): backups, printing, ACPC's API server
 
-Since 2026-12-08 (the contestant image's `TODO.md` items 2-5): restic's rest-server for the teams' backups,
+The control VM hosts restic's rest-server for team backups,
 ACPC's API server for the PCs' records and the print job list, all over
 HTTPS with vm.acm5's certificate from ACPC's CA (aut-icpc/acpc-pki `control.crt`:
 `backup.acpc.internal`, `api.acpc.internal` and the VM's address). **Deployed 2026-12-09**; the first
 run removed the stand-in S3 server (SeaweedFS) and the stand-in print queues.
 
-**SSH into the contest PCs** goes through this VM (decided 2026-12-06): the contestant image's firewall
-lets SSH in only from here, and root on the PCs takes only the `ansible-root` key from aut-icpc/acpc-pki.
-Log in here with your agent forwarded (`ssh -A`) and the key loaded (`acpc-pki/pki.sh ssh-add
-ansible-root -t 8h` on your own machine); the key itself never goes onto this VM. Anyone with root here
-can reach every PC's sshd while the contest runs, so keep this VM's own access tight.
+**SSH to the PCs** uses acm5 as the jump host. The private key stays in the controller's
+agent. The playbook uses ProxyJump and checks host keys. The live image regenerates its host
+key on each boot. The PC shares only its public Ed25519 host key through authenticated HTTPS
+boot and heartbeat reports. Team credentials cannot set this field. `sudo acpc-pcs --known-hosts`
+returns the latest key per MAC when the observed IPv4 peer matches a reported address and is
+unambiguous. The default freshness window is 12 minutes. The controller checks keys against
+a temporary file for that push, then removes it. No SSH agent forwarding to acm5 is required.
+The report key is shared, so possession of a stick remains privileged. PCs without a fresh
+key still have the automatic signed fetch path. Check their versions after the next heartbeat.
 
 `playbooks/control.yml` (also run by `site.yml`) sets up group `control` (vm.acm5, the VM with the
 50 GB disk). It needs acpc-pki's vault password for the certificate's key (`--vault-id acpc-pki@FILE`):
@@ -20,8 +24,10 @@ can reach every PC's sshd while the contest runs, so keep this VM's own access t
 .venv/bin/ansible-playbook playbooks/control.yml ... --tags backup     # or print, api
 ```
 
-Before the first run: `./pki.sh issue control DNS:backup.acpc.internal,DNS:api.acpc.internal,IP:<acm5>` in
-acpc-pki (its README).
+The control certificate already exists in acpc-pki. On renewal, apply both backup and API
+roles, then monitoring for Grafana. Both service checks use the ACPC CA at
+`/etc/acpc-backup/ca.crt`. A changed certificate or key also restarts a running API so its
+systemd credentials refresh. Run the full control play once before using individual tags.
 
 ## A contest day: `playbooks/contest-day.yml`
 
@@ -35,8 +41,8 @@ roster=../icpc-image/build/teams/VERSION
 ansible-playbook playbooks/contest-day.yml --tags servers --check -e team_list="$roster" --ask-become-pass
 ```
 
-Check the roster count, versions and impact. Replace VERSION with the selected directory name,
-and IMAGE with the version displayed by the release. Publish once, then push any missed PCs:
+Replace VERSION in both commands with the selected directory name and IMAGE with the full
+release version. Review the count, the active roster, the backup version and the impact. Publish once, then push any missed PCs:
 
 ```sh
 ../acpc-pki/pki.sh ssh-add ansible-root -t 8h
@@ -59,7 +65,17 @@ and require a later timestamp. The heartbeat also picks up changes within about 
 The services do not share a transaction. A failed account import can leave updated teams in
 DOMjudge. A failure after the purge can leave rest-server stopped or PCs on the previous list.
 Keep teams out, inspect server state, fix the failure, and rerun the same verified directory.
-Never generate another version just to retry. Once verified, set the deployment stage to contest.
+Never generate another version just to retry. Once verified, set `deployment_stage: contest` and update its note in inventory. Apply the
+dedicated settings tag to persist that lock on acm5 without restarting services. Rehearse this sequence with disposable data first.
+
+```sh
+ansible-playbook playbooks/control.yml --tags roster_lock --ask-become-pass
+```
+
+Check that `sudo acpc-backup-admin preflight` now refuses changes. The controller also enforces
+the contest lock. For a different day, return the inventory to test stage **between sessions**
+and reapply the same settings tag before the next preview. Never work around the lock with an
+extra variable on a live contest.
 
 ## Map physical desks
 
@@ -85,12 +101,12 @@ prune their teams' repositories.
 * **One XFS filesystem per team:** `images/<team>.xfs` (sparse, `backup_team_mb` = 512 MiB) loop-mounted
   at `data/<team>` under `/srv/acpc-backup` by `acpc-backup-mounts.service`. rest-server's own `--max-size`
   counts all teams together; here a full filesystem stops only its own team, and rest-server answers
-  `507 Insufficient Storage`. 70 teams fit the 50 GB disk even when all are full. XFS, not ext4: ext4's
+  `507 Insufficient Storage`. Seventy full filesystems use 35 GiB. Measure free space on the 50 GB disk with monitoring, print jobs, images and the OS included. XFS, not ext4: ext4's
   root-owned `lost+found` would sit inside every repository.
 * **No password here:** the PCs log in with `HMAC-SHA256(password, "acpc-server-auth")`, and the server
   keeps only its bcrypt hash. The repositories are encrypted with the password itself, so whoever runs
   this VM cannot read them.
-* `sudo acpc-backup-admin status` shows each team's use; `purge` makes every filesystem anew.
+* `sudo acpc-backup-admin status` shows each team's use; `purge VERSION` is destructive, requires the current version and is disabled in contest stage.
 * To test first: `tests/restic-full-test.sh` in the image's repository (restic against a full server, in
   podman). Then a load test (every team backing up every 2 minutes).
 
@@ -110,8 +126,8 @@ anything: **a person prints by hand** from a PC on the network that the printer 
    (`/var/lib/private/acpc-api/print/` on disk). The team sees DOMjudge's message: queued, how many pages, or
    why not.
 3. **The print person** opens `https://<acm5>:8631/print` in a browser and logs in as `icpcadmin` with
-   icpcadmin's password (the user's choice: the same password is sudo on every contest PC). The browser warns
-   about the certificate (ACPC's CA is not in it; clicking through is the user's choice, 2026-12-10). The
+   the value of `icpcadmin_password` from the private image settings. This credential also grants PC sudo.
+   Verify the certificate against the ACPC CA before entering it. The
    page lists new jobs oldest first (team, seat, file, pages) and refreshes every 10 seconds: open a job's
    PDF, print it (Ctrl+P), press Done. Done jobs stay listed (the last 50) for reprints.
 
@@ -119,12 +135,8 @@ anything: **a person prints by hand** from a PC on the network that the printer 
   counted by acpc-api; a job that would pass it is refused whole and the team is told how many pages it has
   used.
 * **The print key** (`acpc-pki/print-key.vault`, vault ID `acpc-pki`): a random secret only DOMjudge's
-  `acpc-print` and acpc-api's bcrypt hash know. Without the file both roles leave printing off. Make it once:
-
-  ```sh
-  cd ../acpc-pki && head -c 32 /dev/urandom | base64 | tr -d '\n' > /tmp/k && \
-    ansible-vault encrypt --vault-id acpc-pki@/tmp/acpc-pki-pass --output print-key.vault /tmp/k && rm /tmp/k
-  ```
+  `acpc-print` and acpc-api use to authenticate jobs. Use the existing encrypted file.
+  A rotation must update both roles together. Removing a local vault file is not a revocation.
 * **Who reaches it:** the contest network, the DOMjudge server and `acpc_api_print_allow_from` (UFW, when
   active); the print PC's network if it differs.
 * Tests: `tests/test_acpc_api.py` (`PrintTests`: the PDF, the page, the limit, who may print).
@@ -144,9 +156,9 @@ anything: **a person prints by hand** from a PC on the network that the printer 
   `teams.json.sig` byte for byte (base64 in JSON), as contest-day.yml copied them; replies to boots and
   heartbeats carry `teams_version`. Without a signature nothing is served.
 * **Records:** `/var/lib/acpc-api/records.jsonl`, one JSON object per line: `kind` (`boot`, `heartbeat`,
-  `login`), `event`, `team`, `location`, `machine` (MAC), `peer` (the address the request came from),
+  `login`), `event`, `team`, `location` (roster seat), `desk` (physical PC), `machine` (MAC), `peer` (the address the request came from),
   `addresses`, `version` (image), `teams_version`, `clock` (chrony synchronised, offset), `cache`/`clone`
-  (the disk copy), `pcdata`, `boot_id`, `time`. Kept until removed by hand.
+  (the disk copy), `pcdata`, `boot_id`, `time`, optional `ssh_host_key` and heartbeat `health`. Kept until removed by hand.
 * **Staff:** `sudo acpc-pcs` lists the PCs: address, when last heard (heartbeats every 5 minutes), time
   since boot, the team at it and its seat, the clock, the disk copy, image and team list versions; with
   warnings for a PC on another image or list than expected, silent for 12 minutes, with its clock

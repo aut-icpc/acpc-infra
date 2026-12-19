@@ -10,7 +10,7 @@
 #                                  one loaded purges every team's backups first (each filesystem made anew);
 #                                  the same version again only rewrites the passwords file. rest-server keeps
 #                                  only bcrypt hashes of the tokens (never the teams' passwords).
-#   acpc-backup-admin purge        every team's filesystem made anew (all backups gone)
+#   acpc-backup-admin purge VERSION  every team's filesystem made anew (all backups gone)
 #   acpc-backup-admin mount|umount every team's filesystem (acpc-backup-mounts.service)
 #   acpc-backup-admin status       the loaded version and each team's use
 set -euo pipefail
@@ -85,16 +85,25 @@ cmd_load() {
 }
 
 cmd_purge() {
+	exec 9>/run/acpc-roster.lock
+	flock -n 9 || exit 1
+	[ "$#" -eq 1 ] && [ -s "$VERSION" ] && [ "$1" = "$(cat "$VERSION")" ] ||
+		{ echo "Refusing purge without the exact current roster version"; exit 1; }
 	systemctl stop rest-server
 	for t in $(teams); do fresh "$t"; done
 	systemctl start rest-server
 	echo "purged $(teams | wc -l) teams' backups"
 }
 
+if [[ "${1:-}" == load || "${1:-}" == purge || "${1:-}" == preflight ]]; then
+	[[ "${STAGE:-}" == test ]] || { echo "Roster changes are locked on the backup server"; exit 1; }
+fi
+
 case "${1:-}" in
+preflight) echo "Roster changes enabled" ;;
 version) if [ -f "$VERSION" ]; then cat "$VERSION"; else echo none; fi ;;
 load) shift; cmd_load "$@" ;;
-purge) cmd_purge ;;
+purge) shift; cmd_purge "$@" ;;
 mount) for t in $(teams); do mount_one "$t"; done ;;
 umount) for t in $(teams); do umount_one "$t"; done ;;
 status)

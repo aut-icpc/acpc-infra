@@ -1,5 +1,5 @@
 # ACPC's alert rules (docs/monitoring.md). Shown in Grafana's alert list and Prometheus's /alerts; where alerts
-# are sent is not decided (README item 15). Thresholds come from docs/capacity.md where they can.
+# are sent is not decided (docs/readiness.md). Thresholds come from docs/capacity.md where they can.
 groups:
   - name: acpc
     rules:

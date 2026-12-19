@@ -63,6 +63,11 @@
       register: published
       no_log: true
 
+    - name: Require the control CA before any destructive operation
+      ansible.builtin.stat:
+        path: /etc/acpc-backup/ca.crt
+      register: control_ca
+
     - name: Identify pending changes
       ansible.builtin.set_fact:
         active: "{{ (published.content | b64decode | from_json).version }}"
@@ -77,12 +82,18 @@
     - name: Reject stale versions, edited copies, locked changes and non-TLS imports
       ansible.builtin.assert:
         that:
+          - control_ca.stat.isreg | default(false)
           - judge_url is match('^https://')
           - previous.stdout == 'none' or incoming == previous.stdout or incoming[:15] > previous.stdout[:15]
           - active == 'none' or incoming[:15] > active[:15] or (incoming == active and (published.content | b64decode | hash('sha256')) == hostvars.localhost.contest_digest)
           - deployment_stage == 'test'
           - ansible_check_mode or (incoming == previous.stdout and incoming == active) or confirm_roster | default('') == incoming
         fail_msg: "Roster locked, stale, inconsistent or unconfirmed. In contest stage only --tags pcs is available."
+
+    - name: Check that the backup server also permits roster changes
+      ansible.builtin.command: /usr/local/sbin/acpc-backup-admin preflight
+      check_mode: false
+      changed_when: false
 
     - name: Apply the validated roster
       when: not ansible_check_mode
@@ -154,7 +165,9 @@
         - name: Wait for the control API before pushing
           ansible.builtin.uri:
             url: "https://{{ ansible_host }}:8631/v1/health"
-            ca_path: /etc/acpc-backup/server.crt
+            ca_path: /etc/acpc-backup/ca.crt
+            validate_certs: true
+            follow_redirects: none
             use_proxy: false
           register: control_health
           retries: 10
@@ -189,25 +202,49 @@
           - not ansible_check_mode
         fail_msg: "Push PCs only after publishing this exact roster. Preview with --tags servers --check."
 
-    - name: The PCs acpc-api heard of today
-      ansible.builtin.command: /usr/local/bin/acpc-pcs --ips --since "{{ pcs_since | default('1d') }}"
+    - name: Get fresh SSH host keys from PC-authenticated boot and heartbeat records
+      ansible.builtin.command: /usr/local/bin/acpc-pcs --known-hosts --since "{{ pcs_since | default('12m') }}"
       register: contest_pcs
       changed_when: false
 
-    - name: Add them
+    - name: Create a private known_hosts file on the controller
+      ansible.builtin.tempfile:
+        state: file
+        prefix: acpc-pcs-
+      register: pc_keys
+      become: false
+      delegate_to: localhost
+
+    - name: Trust only the reported Ed25519 keys for this push
+      ansible.builtin.copy:
+        content: "{{ contest_pcs.stdout }}\n"
+        dest: "{{ pc_keys.path }}"
+        mode: "0600"
+      become: false
+      delegate_to: localhost
+      diff: false
+
+    - name: Add PCs with an unambiguous current host key
       ansible.builtin.add_host:
-        name: "{{ item }}"
+        name: "{{ item.split()[0] }}"
         groups: contest_pcs
-        ansible_host: "{{ item }}"
+        ansible_host: "{{ item.split()[0] }}"
         ansible_user: root
         ansible_port: 22
         ansible_python_interpreter: /usr/bin/python3
-        # through vm.acm5 (the only host the PCs' firewall lets in), the agent's ansible-root key; a PC's
-        # host key changes at every boot
+        ansible_ssh_args: -C -o ControlMaster=no -o ControlPath=none
         ansible_ssh_common_args: >-
           -F {{ lookup('env', 'HOME') }}/.ssh/config -J {{ inventory_hostname }}
-          -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR
+          -o BatchMode=yes -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519
+          -o UserKnownHostsFile={{ pc_keys.path | quote }} -o GlobalKnownHostsFile=/dev/null
       loop: "{{ contest_pcs.stdout_lines }}"
+      loop_control:
+        label: "{{ item.split()[0] }}"
+
+    - name: Explain an empty SSH inventory
+      ansible.builtin.debug:
+        msg: "No recent unique PC keys. Check acpc-pcs and verify heartbeat roster fetches."
+      when: not contest_pcs.stdout_lines
 
 - name: The signed list to every PC
   hosts: contest_pcs
@@ -243,8 +280,16 @@
   become: true
   tags: [pcs]
   tasks:
+    - name: Remove the temporary PC known_hosts file
+      ansible.builtin.file:
+        path: "{{ pc_keys.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      when: pc_keys.path is defined
+
     - name: acpc-pcs (the PCs' heartbeats carry the list's version within 5 minutes)
-      ansible.builtin.command: /usr/local/bin/acpc-pcs --since "{{ pcs_since | default('1d') }}"
+      ansible.builtin.command: /usr/local/bin/acpc-pcs --since "{{ pcs_since | default('12m') }}"
       register: contest_table
       changed_when: false
 

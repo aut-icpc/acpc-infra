@@ -28,7 +28,7 @@ all:
             vm.acm2:
             vm.acm3:
             vm.acm4:
-    # The control VM: stand-in S3 and print servers for now (playbooks/control.yml, NOT FINAL).
+    # The control VM: rest-server, records, manual PDF printing and monitoring.
     control:
       hosts:
         vm.acm5:

@@ -1,6 +1,7 @@
 - name: Check the last poll from {{ worker_name }}
   ansible.builtin.uri: &poll
-    ca_path: "{{ domjudge_directory }}/ca.crt"
+    ca_path: "{{ domjudge_tls_ca_file }}"
+    validate_certs: true
     url: "{{ domjudge_base_url }}api/v4/judgehosts?hostname={{ worker_name }}"
     url_username: "{{ domjudge_judgehost_username }}"
     url_password: "{{ domjudge_current_secret.content | b64decode | trim }}"
@@ -8,6 +9,8 @@
     use_proxy: false
     follow_redirects: none
     timeout: 10
+  delegate_to: localhost
+  become: false
   register: worker_before
   check_mode: false
   no_log: true
@@ -34,6 +37,8 @@
 
     - name: Wait for a new poll at the DOMserver
       ansible.builtin.uri: *poll
+      delegate_to: localhost
+      become: false
       register: worker_after
       until: >-
         worker_after.status | default(0) == 200 and

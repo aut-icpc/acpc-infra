@@ -142,11 +142,14 @@ aut_username: your_username
 aut_password: your_password
 ```
 
-Run the workflow on all five servers, entering the Vault password when asked:
+Use at most two VMs at a time. AUT limits simultaneous sessions, including the operator's own
+device. Log out immediately after downloading and before starting another batch.
 
 ```sh
-./run --workflow aut-internet-login.yml \
+./run --limit vm.acm1 --workflow aut-internet-login.yml \
   -e @~/.config/acm/aut-login.yml --ask-vault-pass
+# Finish the downloads on this VM, then release the session.
+./run --limit vm.acm1 --workflow aut-internet-logout.yml
 ```
 
 The workflow hides credential-bearing task output. Each server logs in

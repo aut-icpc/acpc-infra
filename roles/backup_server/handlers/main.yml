@@ -4,3 +4,10 @@
     state: restarted
     daemon_reload: true
   when: not ansible_check_mode
+
+# Both daemons receive the same leaf and key. LoadCredential reads them at startup.
+- name: Refresh control certificate
+  ansible.builtin.command: systemctl try-restart acpc-api.service
+  args:
+    removes: /etc/systemd/system/acpc-api.service
+  when: not ansible_check_mode

@@ -86,7 +86,7 @@ domjudge_allow_reboot: false
 # Refuse to deploy on a host whose clock is not synchronised (chrony from the faculty NTP server).
 domjudge_require_ntp: true
 # Judgehosts: keep at least this many CPUs out of judging, for the system, Docker and the judgedaemons' own
-# processes (one API call per test result). With 4 vCPUs: 2 judging (today); with 8: up to 6 (docs/capacity.md).
+# processes (one API call per test result). The nine-worker target uses three of four vCPUs per guest.
 domjudge_housekeeping_cpus: 1
 # Judgehosts: the judging directory in RAM (tmpfs of this size per daemon, e.g. "3g"), so compiled programs,
 # test outputs and the test case cache never wait for vSAN. Empty: on disk (DOMjudge's default). A full

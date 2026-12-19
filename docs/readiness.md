@@ -100,7 +100,9 @@ A second front end cannot recover a missing database. Both VMs also share the st
   time and memory limits. Validate all statements and samples. Disable demo and stale accounts,
   remove test data from public views and verify credentials for jury, print and balloon staff.
 - [ ] Confirm final signed day list, image versions and desk map. Check spare media and machines.
-  Set `deployment_stage: contest` and update its note after the final import. Verify the lock.
+  Set `deployment_stage: contest` and update its note after the final import. Reapply
+  [the roster lock settings](control.md#a-contest-day-playbookscontest-dayyml). Verify both locks,
+  the read-only status command and the continued availability of backups.
   Assign owners for recovery, printing, network, jury announcements and closing checks.
 - [ ] Later on campus, separate Grafana and the print page from the contestant API behind a staff
   VPN compatible with Xray clients. Confirm the printer PC's OS and client support first. Test

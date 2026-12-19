@@ -2,7 +2,7 @@
 
 Written and deployed 2026-12-10 (see the operations checklist). What it is for: seeing the contest's servers fail
 before teams tell us, and knowing afterwards what failed (last year nobody could say). The SLOs it watches are
-in [capacity.md](capacity.md).
+in [capacity.md](capacity.md). See the [operations checklist](readiness.md) for rollout status.
 
 | What | Where | How |
 | --- | --- | --- |
@@ -27,22 +27,15 @@ at the dashboard (a screen in the staff room).
 
 ## Deploying
 
-Two secrets in aut-icpc/acpc-pki first (vault ID `acpc-pki`, like `domjudge-admin.vault`):
+Use the existing `grafana-admin.vault` and `domjudge-metrics.vault` in the private
+acpc-pki checkout. The full DOMserver role provisions the metrics account. Run monitoring
+separately after the [coordinated rollout](domjudge.md#full-vm-reapply).
+The server-only DOMjudge play can upgrade the server and change the worker endpoint.
+It is unnecessary when merely updating dashboards.
 
 ```sh
-cd ../acpc-pki
-for f in grafana-admin domjudge-metrics; do
-  head -c 24 /dev/urandom | base64 | tr -d '\n/+=' > /tmp/s && \
-  ansible-vault encrypt --vault-id acpc-pki@/tmp/acpc-pki-pass --output $f.vault /tmp/s && rm /tmp/s
-done
-git add grafana-admin.vault domjudge-metrics.vault && git commit -m "Monitoring secrets" && git push
-```
-
-Then, from this repository (DOMjudge's part makes the `metrics` account; it needs DOMjudge's admin password):
-
-```sh
-.venv/bin/ansible-playbook playbooks/domjudge.yml --limit domjudge_servers --ask-become-pass --vault-id acpc-pki@prompt
-.venv/bin/ansible-playbook playbooks/monitoring.yml --ask-become-pass --vault-id acpc-pki@prompt
+ansible-playbook playbooks/monitoring.yml --ask-become-pass --vault-id acpc-pki@prompt --check --diff
+ansible-playbook playbooks/monitoring.yml --ask-become-pass --vault-id acpc-pki@prompt
 ```
 
 Grafana's admin password: `ansible-vault view --vault-id acpc-pki@prompt grafana-admin.vault` in acpc-pki. Who may
@@ -50,7 +43,7 @@ reach Grafana when UFW is active: `monitoring_grafana_allow_from` (staff's netwo
 
 ## Costs
 
-- Docker on vm.acm5 (until now only systemd services there): one more daemon, one more thing to update.
+- Docker on vm.acm5: one more daemon, one more thing to update.
 - Prometheus and Grafana together use a few hundred MB of RAM and a few GB of disk for 30 days.
 - Every VM listens on port 9100 (only vm.acm5 is let in when UFW is active; node_exporter shows no secrets).
 - DOMjudge gets one more account (`metrics`, read-only API).
@@ -66,9 +59,9 @@ reach Grafana when UFW is active: `monitoring_grafana_allow_from` (staff's netwo
 
 DOMjudge's visible-team submission gauges excluded our hidden demo team's submissions. The
 dashboard and queue alerts now use a read-only snapshot of the live DOMjudge 9 queue on acm1.
-The collector runs every ten seconds via `acpc-judge-metrics.timer`. It reads `queuetask` and
-`judgehost` using the existing application account inside the database container and publishes
-only counts, expected worker names and timestamps through node_exporter. There is no new listener.
+The collector runs every ten seconds via `acpc-judge-metrics.timer`. It reads `queuetask`, `judgehost`,
+`judging` and `submission` using the existing application account inside the database container and publishes
+counts, aggregate timings, expected worker names and timestamps through node_exporter. There is no new listener.
 Ansible derives expected workers from the inventory. Rerun after changing worker counts.
 
 - `acpc_judge_queued` counts waiting judgings and `acpc_judge_active` counts started ones still in
@@ -82,7 +75,7 @@ Ansible derives expected workers from the inventory. Rerun after changing worker
   `systemctl status acpc-judge-metrics.timer` and `journalctl -u acpc-judge-metrics` on acm1.
   For a silent worker see [judgehost recovery](domjudge.md#recover-a-silent-judgehost).
 
-For an existing deployment with node_exporter, MariaDB and monitoring installed, update only these
+After inventory matches the running fleet, an existing deployment can update only these
 metrics, alerts and dashboard. Run from the repository root with your usual Vault options.
 
 ```sh

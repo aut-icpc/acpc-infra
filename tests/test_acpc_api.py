@@ -76,6 +76,28 @@ class ApiTests(unittest.TestCase):
              "pcdata": True}
 
 
+    def test_only_authenticated_boot_keys_are_push_targets(self):
+        import time
+        pcs = load(FILES / "acpc-pcs", "pc_inventory")
+        key = "ssh-ed25519 " + base64.b64encode(
+            b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(32))).decode()
+        self.assertEqual(self.post("/v1/boots", dict(self.FACTS, ssh_host_key=key))[0], 201)
+        self.assertEqual(self.post("/v1/logins", dict(self.FACTS, event="login", ssh_host_key=key),
+                                   "team01", TOKENS["team01"], "login-key-123")[0], 201)
+        boot, login = self.records()
+        self.assertNotIn("ssh_host_key", login)
+        self.assertEqual(boot["ssh_host_key"], key)
+        boot["peer"] = "10.0.2.15"
+        def lines(*extra):
+            return list(pcs.known_hosts([boot, login, *extra], 720))
+        self.assertEqual(lines(), ["10.0.2.15 " + key])
+        self.assertEqual(lines(dict(boot, machine="abcdef123456")), [])
+        self.assertEqual(lines(dict(boot, ssh_host_key="")), [])
+        self.assertEqual(lines(dict(boot, ssh_host_key=key + "\nextra")), [])
+        self.assertEqual(lines(dict(boot, addresses=["10.0.2.16/24"])), [])
+        boot["t"] = time.time() - 800
+        self.assertEqual(lines(), [])
+
     def test_staff_map_independent_of_team_and_client(self):
         def command(*args, check=True):
             return subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path,

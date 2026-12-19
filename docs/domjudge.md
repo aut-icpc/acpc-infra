@@ -18,9 +18,9 @@ December 17 security release. ACPC builds both images from
   `docker.io/ariahm/domjudge-{domserver,judgehost}:<tag>` (public) and
   `ghcr.io/aut-icpc/domjudge-2026/{domserver,judgehost}:<tag>` (private until an org admin makes
   the packages public). The run summary lists the digests, which differ per registry.
-* To deploy a new build, set `domjudge_image_tag` and both digests in
+* To deploy a new build, set `domjudge_version`, `domjudge_image_tag` and both Docker Hub digests in
   `inventory/group_vars/domjudge.yml`. Images are pinned by digest, so every judgehost runs the same
-  compilers.
+  compilers. Align the image repository’s `submit_tag` and run `ansible/tools/check-submit.sh`.
 
 Inventory targets [9.0.3-acpc.1](https://github.com/aut-icpc/domjudge-2026/actions/runs/50389150596)
 at `135beadb`. The first build stopped before publication when its PCH probe closed GCC's trace
@@ -35,8 +35,7 @@ judgehost image at ~11 MB/s from acm4 on 2026-12-05), `registry.docker.ir` (~1.5
 `docker.arvancloud.ir` (only images it already has: MariaDB, SeaweedFS, not ours). All returned exactly
 our digests; the images are pinned by digest, so a mirror cannot change them unnoticed. The mirrors
 are behind AUT's login portal like everything else: log the VMs in first, and out again afterwards (README,
-"Notes for running it"). AUT allows **two devices
-online per account**: log in only the VMs that are pulling, or use more accounts.
+"Notes for running it"). Use at most two VMs at a time alongside the operator’s device. Log them out after downloads.
 
 To use GHCR instead (e.g. if the mirror fails), point the image variables at the `ghcr.io` names
 and digests. While those packages are private, give `domjudge_registry_username` and
@@ -301,64 +300,36 @@ worker, including rejection of an untrusted peer. The CA is never installed syst
 the VM. The controller reads the CA from the adjacent private acpc-pki checkout when importing.
 The server role checks address, certificate lifetime and HTTPS reachability.
 
-Procedures (the PKI's vault password in a file only for the session):
-
-```sh
-# 0. Once: the PKI next to this repository (or export ACPC_PKI_DIR=/path/to/acpc-pki)
-git clone https://github.com/aut-icpc/acpc-pki.git ../acpc-pki
-umask 077; read -rs p; printf '%s\n' "$p" > /tmp/acpc-pki-pass; unset p    # the PKI's vault password
-
-# 1. A certificate for acm1 (first time, yearly, or when its address changes), in the image repository:
-../acpc-pki/pki.sh check            # what exists, what expires
-../acpc-pki/pki.sh issue judge DNS:judge.acpc.internal,IP:<acm1's address>
-#    commit and push judge.crt and judge.key.vault in acpc-pki, so the others have them
-
-# 2. Deploy it (the VMs need AUT's portal for the first pull of the nginx image):
-.venv/bin/ansible-playbook playbooks/domjudge.yml --ask-become-pass --vault-id acpc-pki@/tmp/acpc-pki-pass --limit vm.acm1
-#    (add your own vault's options, e.g. -e @~/.config/acm/secrets.yml --vault-id default@prompt, if needed)
-
-# 3. Check from any machine with the image repository:
-curl --cacert ../acpc-pki/ca.crt https://<acm1's address>/api/v4/info
-
-rm -f /tmp/acpc-pki-pass
-```
-
-Deploy HTTPS on acm1 **before** giving the contest PCs an image whose `contest_upstream` is `https://`:
-until acm1 answers on 443, those PCs cannot reach the judge. Renewing the certificate needs no change to
-the image (it trusts the CA and checks the name). A new CA does, as does a new address for acm1 (the image's
-`contest_upstream` and firewall). Staff can import `ca.crt` into their browser. Its name constraints
-limit it to ACPC's names and addresses (acpc-pki's README).
+The existing certificates are in the adjacent private acpc-pki checkout. Follow its README
+for renewal and `pki.sh check`. Use `--vault-id acpc-pki@prompt` for the PKI and separate
+become credentials. An acm1 certificate renewal under the same CA and address needs a server
+reapply only after the release transition is complete. A CA change also needs updates to the
+workers, control services, monitoring, controller trust and all contestant sticks.
+An address change requires checking the certificate names, inventory and image firewall.
 
 ## Credentials
 
 The DOMserver generates the initial admin password and the judgehost API credential. Ansible reads
 the judgehost credential over SSH, checks it, and installs it root-only on each judgehost; secret
-tasks hide their output and diffs. To read the admin password, on acm1:
-
-```sh
-cd /opt/domjudge-compose
-sudo docker compose exec -T domserver cat /opt/domjudge/domserver/etc/initial_admin_password.secret
-```
-
-Since 2026-12-06 the role sets it from aut-icpc/acpc-pki's `domjudge-admin.vault` (vault ID `acpc-pki`)
-wherever it does not work yet, so a fresh database gets it too; read it with
-`ansible-vault view --vault-id acpc-pki@prompt domjudge-admin.vault` in acpc-pki. If the judgehost API password is changed in the interface, update
+tasks hide their output and diffs. The initial container password is for bootstrap only.
+The role configures the value in `domjudge-admin.vault` from acpc-pki. Use
+`ansible-vault view --vault-id acpc-pki@prompt domjudge-admin.vault` there if needed.
+If the judgehost API password is changed in the interface, update
 `restapi.secret` on the server or pass `domjudge_judgehost_password` from a Vault file; a changed
 worker secret recreates the containers. Rotating a database password means changing the MariaDB
-account and the secret file together. The DOMserver's startup log contains the initial credentials:
-keep it private.
+account and the secret file together. Keep the DOMserver startup logs private. They can contain credentials.
 
 ```sh
 cd /opt/domjudge-compose
 sudo docker compose ps
-sudo docker compose logs --tail 100
 ```
 
 `playbooks/domjudge-smoke.yml` submits "Hello world!" in every language to the demo contest (as the
 admin, for a demo team) and requires all accepted; the C one uses `constexpr` (C23), the C++ one
 `std::println` (C++23, GCC 14), the Python one `match` (Python 3.10+), so it also checks the World Finals 2026
-flags and versions (since 2026-12-06; before: `std::format`, `-std=gnu++20`), and Kotlin gives no main class. It is a smoke test, not a load test. Passed on
-2026-12-05 after the judgehosts' reboot (isolcpus active): C, C++, Java, Kotlin, Python 3 all AC.
+flags and versions. Kotlin gives no main class. The play also calls the configuration checker.
+Warnings require review and errors fail the play. The December 5 test used the older toolchain.
+The new release still requires a live test.
 
 After deploying, run the contest-day checklist (CEIT-SSC/acm-knowledge-sharing,
 `domjudge/domjudge_checklist.md`), open the config checker, and submit sample solutions in every
@@ -375,8 +346,9 @@ On acm1, `domjudge-backup.timer` runs `/usr/local/sbin/domjudge-backup` every 15
 * `secrets.tar.gz`: the database passwords,
 * `SHA256SUMS`.
 
-A backup is written to a hidden `.partial` directory and renamed when complete, so a listed backup
-is always whole. Test cases are stored in the database, so dumps grow with the problem set: check
+The backup job serializes timer and operator requests with a lock, tests each gzip file,
+and renames its hidden staging directory on success. Controller fetches verify the checksums
+and gzip streams again. Only an isolated restore drill proves that the database is usable. Test cases are stored in the database, so dumps grow with the problem set: check
 the size of the first one against acm1's free space.
 
 To take one now and copy it to this computer (`backups/`, git-ignored; it holds credentials):
@@ -417,10 +389,16 @@ API requests were healthy. The [incident investigation](acm4-incident.md) points
 during unattended upgrades. The deployed judgedaemon has
 no explicit overall cURL timeout. A process check alone cannot establish progress.
 
+The recovery and PCH plays use the inventory daemon IDs. **Before the nine-worker rollout**
+append `-e '{"domjudge_daemon_ids":[1,2]}'` on hosts still running two workers. During the
+transition limit each invocation to hosts with the same layout. Recovery queries verified
+HTTPS from the controller using the public CA, so the prior workers need no new CA file
+just for recovery. The controller must be on the campus network.
+
 Inspect the queue and poll ages first. On an idle VM with no in-progress judging, preview and
 restart only registered, enabled workers with a poll age above 120 seconds. Always specify the
 affected host. This uses the installed containers and existing credentials. It waits for a new
-server-side poll after each restart. No image pull or automatic restarts during judging.
+server-side poll after each restart. The recovery play checks poll age and enablement. Its operator must check active assignments before running it.
 
 ```sh
 ansible-playbook playbooks/domjudge-recover.yml --limit vm.acm4 --ask-become-pass --check --diff

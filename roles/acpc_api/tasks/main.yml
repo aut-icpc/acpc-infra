@@ -122,7 +122,7 @@
 
 - name: Check that it answers over HTTPS
   ansible.builtin.command:
-    argv: [curl, -sf, --cacert, /etc/acpc-backup/server.crt, -o, /dev/null, "https://{{ acpc_api_listen_address }}:{{ acpc_api_port }}/v1/health"]
+    argv: [curl, -sf, --noproxy, "*", --cacert, /etc/acpc-backup/ca.crt, -o, /dev/null, "https://{{ acpc_api_listen_address }}:{{ acpc_api_port }}/v1/health"]
   register: acpc_api_health
   retries: 10
   delay: 2

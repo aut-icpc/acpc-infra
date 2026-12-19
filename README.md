@@ -69,14 +69,16 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-The current local environment uses `--system-site-packages` to reuse installed
-Python dependencies. No third-party Ansible collections are required.
+Alternatively use system Ansible with `ANSIBLE_CONFIG=$PWD/ansible.cfg` and omit the
+`.venv/bin/` prefix. Install the Python packages used by the tests, including PyYAML,
+Jinja2 and bcrypt. The Docker Compose CLI validates rendered files without a running daemon.
+No third-party Ansible collections are required. The full rollout also reads the adjacent
+private acpc-pki and icpc-image checkouts. See [control operations](docs/control.md).
 
 Ansible connects as `sshuser` using its dedicated, passphrase-free Ed25519 key
 at `~/.ssh/acm_ansible`. Its public key is `~/.ssh/acm_ansible.pub`; both are
-outside this repository. SSH agent use is explicitly disabled for Ansible.
-No agent setup or environment prefix is needed. The private key stays on the
-controller. Root tasks use sudo separately through `become`; user script and
+outside this repository. SSH agent use is disabled for these VM connections. Roster pushes to live PCs use a separate agent key.
+The private key stays on the controller. Root tasks use sudo separately through `become`; user script and
 public-key deployment run without sudo.
 
 `playbooks/access.yml` and the `ansible_access` role install the public key
@@ -129,12 +131,13 @@ Run from the repository root so Ansible reads `ansible.cfg`.
 .venv/bin/ansible-playbook playbooks/site.yml --syntax-check
 .venv/bin/python -m unittest discover -s tests -v
 
-# SSH, access keys and user scripts on all five VMs (all are on port 2222 since 2026-12-05):
-.venv/bin/ansible-playbook playbooks/site.yml --tags access,ssh,scripts --ask-become-pass --check --diff
-.venv/bin/ansible-playbook playbooks/site.yml --tags access,ssh,scripts --ask-become-pass
+# Preview one VM first, then verify a fresh login before proceeding to another.
+.venv/bin/ansible-playbook playbooks/site.yml --limit vm.acm1 --tags access,ssh,scripts --ask-become-pass --check --diff
+.venv/bin/ansible-playbook playbooks/site.yml --limit vm.acm1 --tags access,ssh,scripts --ask-become-pass
 
-# Everything, DOMjudge included:
+# Base, DOMjudge and control. Read docs/readiness.md first and stage images before downtime.
 .venv/bin/ansible-playbook playbooks/site.yml --vault-id acpc-pki@prompt --ask-become-pass
+.venv/bin/ansible-playbook playbooks/monitoring.yml --vault-id acpc-pki@prompt --ask-become-pass
 ```
 
 History: acm2-5 were migrated on 2026-11-02. acm1 had been changed by hand, then an
@@ -199,7 +202,7 @@ never copies private keys to the servers.
 
 `playbooks/domjudge.yml` installs Docker Engine and Compose v2 on Ubuntu 24.04
 AMD64, then deploys DOMjudge **9.0.3** from ACPC's own images
-(`docker.io/ariahm/domjudge-*`, pulled through ArvanCloud's Docker Hub mirror;
+(`docker.io/ariahm/domjudge-*`, pulled through the configured Docker Hub mirrors;
 built from the `acpc-2026` branch of aut-icpc/domjudge-2026 by tag; see the doc
 below):
 

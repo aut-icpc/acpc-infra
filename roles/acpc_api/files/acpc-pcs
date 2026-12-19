@@ -9,6 +9,7 @@ image's docs/acpc-api.md). Run with sudo: the records are root's.
   acpc-pcs --unassign A1B2C3              free a desk before replacing its PC
   acpc-pcs --since 2h           only PCs heard of in the last 2 hours (also 30m, 1d)
   acpc-pcs --ips [--since 2h]   only the addresses, one per line (for ssh or an Ansible inventory)
+  acpc-pcs --known-hosts        SSH host keys from PC-authenticated reports for the current boots
   acpc-pcs --log [N]            the last N boot and login records (default 30)
   acpc-pcs --json               the table as JSON
 
@@ -18,7 +19,7 @@ clock chrony has not synchronised, a PC without its disk cache's copy complete o
 a team logged in on two PCs, two PCs with one address. The address is the one the request came from (the
 PC also reports its own; a difference is marked "!").
 """
-import argparse, fcntl, json, os, re, sys, tempfile, time
+import argparse, fcntl, ipaddress, json, os, re, sys, tempfile, time
 from pathlib import Path
 
 RECORDS = "/var/lib/acpc-api/records.jsonl"
@@ -81,6 +82,31 @@ def pcs(records):
     return list(by.values())
 
 
+def known_hosts(records, since):
+    """Use only the last boot or heartbeat per MAC and the actual source address.
+    A team login, a stale lease or an ambiguous address cannot select a push target.
+    """
+    latest = {}
+    cutoff = time.time() - since
+    for r in records:
+        if r.get("by") == "acpc-pc" and r["kind"] in ("boot", "heartbeat") and r["t"] >= cutoff:
+            latest[r["machine"]] = r
+    by_peer = {}
+    for r in latest.values():
+        try:
+            peer = ipaddress.IPv4Address(r["peer"])
+        except ValueError:
+            continue
+        if peer.is_loopback or peer.is_unspecified or peer.is_multicast:
+            continue
+        if str(peer) not in [a.split("/")[0] for a in r.get("addresses", [])]:
+            continue
+        by_peer.setdefault(peer, []).append(r.get("ssh_host_key", ""))
+    for peer, keys in sorted(by_peer.items()):
+        if len(keys) == 1 and re.fullmatch(r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}", keys[0]):
+            yield f"{peer} {keys[0]}"
+
+
 def locations(path):
     try:
         return json.loads(path.read_text())
@@ -124,6 +150,7 @@ def assign(path, rows, ident, desk):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     actions = ap.add_mutually_exclusive_group()
+    actions.add_argument("--known-hosts", action="store_true", help="trusted SSH targets for this boot")
     actions.add_argument("--walk", action="store_true", help="enter one MAC suffix and desk per line")
     actions.add_argument("--assign", nargs=2, metavar=("MAC", "DESK"))
     actions.add_argument("--unassign", metavar="MAC")
@@ -141,6 +168,10 @@ def main():
     except PermissionError:
         sys.exit("acpc-pcs: run it with sudo")
     path = Path(a.records).with_name("locations.json")
+    if a.known_hosts:
+        for line in known_hosts(records, a.since if a.since is not None else SILENT):
+            print(line)
+        return
     if a.walk:
         print("Read PC on the login screen, e.g. A1B2C3 Lab 2 / 14. Blank line to exit.")
         while True:
