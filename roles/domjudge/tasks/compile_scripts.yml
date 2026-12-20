@@ -1,0 +1,142 @@
+- name: Read the actual hashes of the compile bundles packaged in the running image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-name
+      - "{{ domjudge_project_name }}"
+      - exec
+      - -T
+      - domserver
+      - /usr/bin/python3
+      - '-'
+      - "{{ domjudge_compile_bundles.values() | list | to_json }}"
+    stdin: "{{ lookup('ansible.builtin.file', role_path ~ '/files/compile-bundle-hashes.py') }}"
+    chdir: "{{ domjudge_directory }}"
+  register: domjudge_packaged_bundles
+  changed_when: false
+  check_mode: false
+
+- name: Read the active compile bundles and check which languages share them
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --project-name
+      - "{{ domjudge_project_name }}"
+      - exec
+      - -T
+      - mariadb
+      - sh
+      - -eu
+      - -c
+      - |
+        export MYSQL_PWD="$(cat /run/secrets/mysql_password)"
+        exec mariadb --user=domjudge --batch --skip-column-names --raw domjudge --execute "$1"
+      - sh
+      - >-
+        SELECT JSON_OBJECTAGG(l.langid, JSON_OBJECT('hash', i.hash, 'language_count',
+               (SELECT COUNT(*) FROM language AS other WHERE other.compile_script = e.execid)))
+        FROM language AS l
+        JOIN executable AS e ON e.execid = l.compile_script AND e.type = 'compile'
+        JOIN immutable_executable AS i ON i.immutable_execid = e.immutable_execid
+    chdir: "{{ domjudge_directory }}"
+  register: domjudge_database_bundles
+  changed_when: false
+  check_mode: false
+
+- name: Reconcile the database compile bundles with the packaged ones
+  vars:
+    packaged: "{{ domjudge_packaged_bundles.stdout | from_json }}"
+    active: "{{ domjudge_database_bundles.stdout | from_json }}"
+    drift: >-
+      {{ domjudge_compile_bundles | dict2items |
+         rejectattr('key', 'in', domjudge_matching_compile_bundles | default([])) | list }}
+  block:
+    - name: Require each managed language to have a dedicated compile script
+      ansible.builtin.assert:
+        that:
+          - item.key in active
+          - active[item.key].language_count == 1
+          - item.value in packaged
+        fail_msg: "{{ item.key }} has no compile bundle or shares it with another language. The database was not changed."
+      loop: "{{ domjudge_compile_bundles | dict2items }}"
+
+    - name: Identify matching compile bundles
+      ansible.builtin.set_fact:
+        domjudge_matching_compile_bundles: "{{ (domjudge_matching_compile_bundles | default([])) + [item.key] }}"
+      when: active[item.key].hash == packaged[item.value]
+      loop: "{{ domjudge_compile_bundles | dict2items }}"
+
+    - name: Report compile bundles that would change
+      ansible.builtin.debug:
+        msg: "{{ item.key }} compile bundle {{ active[item.key].hash }} → {{ packaged[item.value] }}"
+      loop: "{{ drift }}"
+      changed_when: ansible_check_mode
+
+    - name: Install only changed compile bundles from the deployed image
+      when:
+        - not ansible_check_mode
+        - drift | length > 0
+      block:
+        - name: Create a private directory for the packaged uploads
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: acpc-domjudge-compile-
+          register: domjudge_compile_upload_dir
+          changed_when: false
+
+        - name: Copy the relevant archives out of the running image
+          ansible.builtin.command:
+            argv:
+              - docker
+              - compose
+              - --project-name
+              - "{{ domjudge_project_name }}"
+              - cp
+              - "domserver:/opt/domjudge/domserver/sql/files/defaultdata/{{ item.value }}.zip"
+              - "{{ domjudge_compile_upload_dir.path }}/{{ item.key }}.zip"
+            chdir: "{{ domjudge_directory }}"
+          loop: "{{ drift }}"
+          changed_when: false
+
+        - name: Upload the packaged compile bundles over the admin API
+          ansible.builtin.uri:
+            url: "{{ domjudge_base_url }}api/v4/languages/{{ item.key }}/executable"
+            method: POST
+            ca_path: "{{ domjudge_directory }}/tls/ca.crt"
+            follow_redirects: none
+            validate_certs: true
+            use_proxy: false
+            url_username: admin
+            url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+            force_basic_auth: true
+            body_format: form-multipart
+            body:
+              executable:
+                filename: "{{ domjudge_compile_upload_dir.path }}/{{ item.key }}.zip"
+                mime_type: application/zip
+            status_code: 204
+          loop: "{{ drift }}"
+          changed_when: true
+          no_log: true
+
+        - name: Read back the active compile bundles
+          ansible.builtin.command:
+            argv: "{{ domjudge_database_bundles.cmd }}"
+            chdir: "{{ domjudge_directory }}"
+          register: domjudge_reconciled_bundles
+          changed_when: false
+
+        - name: Verify the uploaded bundle hashes
+          ansible.builtin.assert:
+            that: (domjudge_reconciled_bundles.stdout | from_json)[item.key].hash == packaged[item.value]
+          loop: "{{ drift }}"
+
+      always:
+        - name: Remove the private compile archive directory
+          ansible.builtin.file:
+            path: "{{ domjudge_compile_upload_dir.path }}"
+            state: absent
+          when: domjudge_compile_upload_dir.path is defined
+          changed_when: false

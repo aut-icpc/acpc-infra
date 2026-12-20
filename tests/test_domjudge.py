@@ -186,6 +186,19 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(profile["penalty_time"], 20)
         self.assertFalse(profile["adminer_enabled"])
         self.assertFalse(profile["ip_autologin"])
+        self.assertTrue(profile["judgehost_activated_by_default"])
+        self.assertFalse(profile["show_sample_output"])
+        self.assertFalse(profile["show_flags"])
+        self.assertFalse(profile["show_public_stats"])
+        self.assertTrue(values["domjudge_show_language_versions"])
+
+    def test_full_deploy_configures_languages_after_starting_workers(self):
+        deployment = yaml.safe_load((ROOT / "playbooks/domjudge.yml").read_text())
+        worker_play = next(i for i, play in enumerate(deployment) if play.get("hosts") == "domjudge_judgehosts")
+        language_play = next(i for i, play in enumerate(deployment)
+                             if play.get("ansible.builtin.import_playbook") == "domjudge-language-versions.yml")
+        self.assertGreater(language_play, worker_play)
+        self.assertIn("domjudge", deployment[language_play]["tags"])
 
     def test_import_precedes_publication_and_purge(self):
         plays = yaml.safe_load((ROOT / "playbooks/contest-day.yml").read_text())

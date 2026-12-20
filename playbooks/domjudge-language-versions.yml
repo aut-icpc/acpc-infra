@@ -1,0 +1,196 @@
+- name: Reconcile the database compile bundles with the pinned DOMserver image
+  hosts: domjudge_servers
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Leave live verification to the standalone check when previewing a full deployment
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode and (domjudge_language_from_deploy | default(false))
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Manage the contest compile bundles
+      ansible.builtin.import_role:
+        name: domjudge
+        tasks_from: compile_scripts
+
+- name: Read the actual toolchain versions from the deployed judgehosts
+  hosts: domjudge_judgehosts
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Leave live verification to the standalone check when previewing a full deployment
+      ansible.builtin.meta: end_play
+      when: ansible_check_mode and (domjudge_language_from_deploy | default(false))
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: Probe the compiler and runner versions in each submission chroot
+      ansible.builtin.command:
+        argv:
+          - docker
+          - compose
+          - --project-name
+          - "{{ domjudge_project_name | default('acm-domjudge') }}"
+          - exec
+          - -T
+          - "judgehost-{{ item }}"
+          - unshare
+          - --mount
+          - --propagation
+          - private
+          - /usr/bin/python3
+          - '-'
+          - "{{ domjudge_language_version_commands | to_json }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../roles/domjudge/files/probe-language-versions.py') }}"
+        chdir: "{{ domjudge_directory | default('/opt/domjudge-compose') }}"
+      loop: "{{ domjudge_daemon_ids }}"
+      register: domjudge_language_probes
+      check_mode: false
+      changed_when: false
+
+- name: Publish the verified language versions and enable their display
+  hosts: domjudge_servers
+  gather_facts: false
+  connection: local
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Defer display changes when a deployment preview or host limit omits fleet verification
+      ansible.builtin.meta: end_play
+      when: >-
+        domjudge_language_from_deploy | default(false) and
+        (ansible_check_mode or (ansible_limit is defined and
+         (groups.domjudge_judgehosts | map('extract', hostvars) |
+          selectattr('domjudge_language_probes', 'defined') | list | length < groups.domjudge_judgehosts | length)))
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    domjudge_language_reports: >-
+      {{ groups['domjudge_judgehosts'] |
+         map('extract', hostvars, ['domjudge_language_probes', 'results']) |
+         flatten | selectattr('stdout', 'defined') | map(attribute='stdout') | list }}
+    domjudge_verified_languages: >-
+      {{ domjudge_language_reports | first | from_json |
+         map('combine', {'allow_judge': true, 'entry_point_required': false}) | list }}
+    domjudge_language_api: "{{ domjudge_base_url }}api/v4/languages"
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: "{{ domjudge_tls_ca_file }}"
+      follow_redirects: none
+      validate_certs: true
+      use_proxy: false
+      url_username: admin
+      url_password: "{{ lookup('ansible.builtin.unvault', domjudge_admin_password_file) | trim }}"
+      force_basic_auth: true
+      status_code: 200
+  tasks:
+    - name: Require all probe hosts to have reported and verify a single toolchain across the fleet
+      ansible.builtin.assert:
+        that:
+          - domjudge_language_probes is defined
+          - domjudge_language_probes.results | selectattr('stdout', 'defined') | length == hostvars[item].domjudge_daemon_ids | length
+          - domjudge_language_reports | unique(case_sensitive=true) | length == 1
+          - domjudge_language_api is match('^https://')
+        fail_msg: Run this play for the entire DOMjudge fleet and resolve any version mismatch before publishing.
+      vars:
+        domjudge_language_probes: "{{ hostvars[item].domjudge_language_probes }}"
+      loop: "{{ groups['domjudge_judgehosts'] }}"
+
+    - name: Read the enabled languages and their current version metadata
+      ansible.builtin.uri:
+        url: "{{ domjudge_language_api }}"
+      register: domjudge_current_languages
+      check_mode: false
+      no_log: true
+
+    - name: Ensure the language import will preserve any currently enabled language
+      ansible.builtin.assert:
+        that:
+          - >-
+            domjudge_current_languages.json | map(attribute='id') |
+            difference(domjudge_verified_languages | map(attribute='id') | list) | length == 0
+        fail_msg: An unexpected language is enabled. No language metadata was published.
+
+    - name: Identify metadata and language policy changes
+      ansible.builtin.set_fact:
+        domjudge_language_update_needed: true
+      vars:
+        current: "{{ domjudge_current_languages.json | selectattr('id', 'equalto', item.id) | first | default({}) }}"
+      when: >-
+        current.compiler | default({}) != item.compiler | default({}) or
+        current.runner | default({}) != item.runner | default({}) or
+        current.allow_judge | default(false) != item.allow_judge or
+        current.entry_point_required | default(true) != item.entry_point_required
+      loop: "{{ domjudge_verified_languages }}"
+      loop_control:
+        label: "{{ item.id }}"
+
+    - name: Show the verified compiler and runner versions
+      ansible.builtin.debug:
+        msg: >-
+          {{ item.id }} compiler {{ item.compiler.version.splitlines() | first }}{{
+          (' | runner ' ~ (item.runner.version.splitlines() | first)) if item.runner is defined else '' }}
+      loop: "{{ domjudge_verified_languages }}"
+      loop_control:
+        label: "{{ item.id }}"
+      changed_when: ansible_check_mode and (domjudge_language_update_needed | default(false))
+
+    # This endpoint enables only the supplied languages. The assertion above protects existing IDs.
+    - name: Publish the verified contest language policy and version metadata
+      ansible.builtin.uri:
+        url: "{{ domjudge_language_api }}"
+        method: POST
+        body_format: form-multipart
+        body:
+          json:
+            filename: language-versions.json
+            mime_type: application/json
+            content: "{{ domjudge_verified_languages | to_json }}"
+      when: domjudge_language_update_needed | default(false)
+      changed_when: true
+      no_log: true
+
+    - name: Verify the API publishes the expected version metadata
+      when: not ansible_check_mode
+      block:
+        - name: Read the published languages
+          ansible.builtin.uri:
+            url: "{{ domjudge_language_api }}"
+          register: domjudge_published_languages
+          no_log: true
+
+        - name: Verify the full set of contest languages
+          ansible.builtin.assert:
+            that: >-
+              domjudge_published_languages.json | map(attribute='id') | sort ==
+              domjudge_verified_languages | map(attribute='id') | sort
+
+        - name: Compare language metadata with the judgehost reports
+          ansible.builtin.assert:
+            that:
+              - published.compiler | default({}) == item.compiler | default({})
+              - published.runner | default({}) == item.runner | default({})
+              - published.allow_judge == item.allow_judge
+              - published.entry_point_required == item.entry_point_required
+              - >-
+                not original or
+                (published | dict2items | rejectattr('key', 'in', managed_fields) | items2dict ==
+                 original | dict2items | rejectattr('key', 'in', managed_fields) | items2dict)
+          vars:
+            published: "{{ domjudge_published_languages.json | selectattr('id', 'equalto', item.id) | first }}"
+            original: "{{ domjudge_current_languages.json | selectattr('id', 'equalto', item.id) | first | default({}) }}"
+            managed_fields: [compiler, runner, allow_judge, entry_point_required]
+          loop: "{{ domjudge_verified_languages }}"
+          loop_control:
+            label: "{{ item.id }}"
+
+    - name: Enable the team page without changing other contest settings
+      ansible.builtin.import_role:
+        name: domjudge
+        tasks_from: configuration
+      vars:
+        domjudge_profile:
+          show_language_versions: "{{ domjudge_show_language_versions | bool }}"
+        domjudge_manage_parallel_judging: false
+        domjudge_configuration_ca_path: "{{ domjudge_tls_ca_file }}"

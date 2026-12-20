@@ -36,6 +36,29 @@ domjudge_timezone: Asia/Tehran
 # Three workers per existing four-vCPU guest. Keep CPU 0 for the OS and Docker.
 domjudge_daemon_ids: [1, 2, 3]
 domjudge_enable_parallel_judging: true
+# The language play verifies the deployed toolchain before publishing its versions.
+domjudge_show_language_versions: true
+# Internal DOMjudge language IDs mapped to the default compile bundles in the pinned image.
+domjudge_compile_bundles:
+  c: c
+  cpp: cpp
+  java: java_javac_detect
+  kt: kt
+  py3: py3
+domjudge_language_version_commands:
+  c:
+    compiler: [gcc-14, --version]
+  cpp:
+    compiler: [g++-14, --version]
+  java:
+    compiler: [javac, -version]
+    runner: [java, -version]
+  kotlin:
+    compiler: [kotlinc, -version]
+    runner: [kotlin, -version]
+  python3:
+    compiler: [pypy3, --version]
+    runner: [pypy3, --version]
 # Full deployment only. The settings-only parallel play preserves the other options.
 domjudge_contest_settings:
   lazy_eval_results: 1
@@ -50,10 +73,11 @@ domjudge_contest_settings:
   show_pending: true
   show_teams_submissions: true
   show_affiliations: true
+  show_flags: false
+  show_public_stats: false
   show_limits_on_team_page: true
   show_compile: 1
   allow_team_submission_download: true
-  show_language_versions: false
   show_sample_output: false
   show_too_late_result: false
   show_balloons_postfreeze: false

@@ -33,3 +33,9 @@
     - role: docker_compose
     - role: domjudge
       domjudge_component: judgehost
+
+- name: Apply the database toolchain and team language display
+  ansible.builtin.import_playbook: domjudge-language-versions.yml
+  vars:
+    domjudge_language_from_deploy: true
+  tags: [domjudge]

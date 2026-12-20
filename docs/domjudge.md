@@ -184,9 +184,10 @@ Compile scripts in the database, to recognise edits (C and C++ are ACPC's, the r
 | `sql/files/defaultdata/py3/run` | `c93fe35ed64cf895e735478e6b7dd8140bef3df65659dd33a6f27fa9c78a7c74` |
 | `sql/files/defaultdata/kt/run` | `b366e8b3e1295f1e092414f7c7516d8e43511f8b2031bbd7f3e5561010bf3741` |
 
-Kotlin is enabled for submission and detects its main class like Java (DOMjudge's default: disabled,
-main class typed by the team). These settings are the defaults a new database starts with; on an
-existing database change them in the jury interface.
+Kotlin is enabled for submission and detects its main class like Java. The Ansible deployment
+reconciles all five compile bundles with the archives in the running, pinned DOMserver image.
+It only uploads mismatched bundles. It then verifies the worker toolchain and applies the
+contest language policy through the admin API, including when reusing an existing database.
 
 Every deployment writes `/opt/domjudge-compose/versions.txt` on each VM:
 
@@ -211,8 +212,8 @@ Stage the exact pinned images first. This change closes the old worker HTTP endp
 Schedule downtime and drain and stop the old workers before applying the server changes.
 
 1. Copy and verify a backup using `playbooks/domjudge-backup.yml`. Rehearse restoring it.
-   A database reset requires a separate decision. If keeping the database, update the C and
-   C++ compile scripts explicitly through the jury interface and compare the hashes above.
+   A database reset requires a separate decision. The full Ansible deployment reconciles the
+   existing database’s compile bundles and records their active hashes.
 2. Run `playbooks/site.yml` and allow serial reboots on acm2–4 with
    `-e domjudge_allow_reboot=true` to activate CPU isolation. A normal reapply never wipes
    the database. Restart the judgehosts after any out-of-band CA change.
@@ -232,14 +233,25 @@ manual verification step. Review with the jury before enabling a real contest. R
 pending submissions, affiliations, problem columns and limits are visible. Compiler messages
 are shown on compile errors. Teams can recover their own submitted sources, which makes account
 isolation important. Sample diffs, late results, post-freeze balloon notifications, IP auto-login,
-Adminer and untrusted external certificates remain off. Version display stays off because the
-default C/C++ version probes call unversioned GCC 13 even though the actual scripts call GCC 14.
-Use the image Technical Notes and worker manifests. A poll warning at 30 seconds and critical
-state at 60 seconds complement the independent Prometheus check.
+Adminer and untrusted external certificates remain off. A poll warning at 30 seconds and
+critical state at 60 seconds complement the independent Prometheus check.
+
+The full DOMjudge deployment runs `playbooks/domjudge-language-versions.yml` after starting the
+workers. The play reconciles the database’s compile bundles, runs version probes inside every
+worker’s submission chroot and publishes the agreed results before enabling the team page.
+The C and C++ commands explicitly probe GCC 14. A host-limited deployment publishes versions
+only when all judgehosts are included. The standalone play checks or reapplies the same policy
+against a running fleet without submitting solutions or restarting containers. It needs the
+PKI vault and SSH sudo access to the DOMserver and judgehosts.
+
+```sh
+ansible-playbook playbooks/domjudge-language-versions.yml --ask-become-pass --vault-id acpc-pki@prompt --check --diff
+ansible-playbook playbooks/domjudge-language-versions.yml --ask-become-pass --vault-id acpc-pki@prompt
+```
 
 The existing judge had disabled new worker activation, ranking, pending items, affiliations, problem
-columns and limits on the team page. The contest profile restores those settings. The previous
-configuration also had country flags and public statistics off. Both remain operator choices.
+columns and limits on the team page. The contest profile restores those settings. Country flags
+and the extra public statistics charts are explicitly off in the contest profile.
 A settings-only update preserves unrelated checkboxes and the additional login methods.
 
 The two-GiB default memory limit applies when the problem does not supply a limit. Set each

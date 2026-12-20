@@ -19,7 +19,7 @@ The workstation backup and timed restore are documented in [DOMjudge operations]
   Time a restart, a VM reboot and a clean restore separately. Verify contest, submissions, judgements,
   standings, credentials, worker registration and a new submission.
 - [x] Preserve the demo data. The sole existing contest was the expired demo with 309 submissions.
-  The deployed C and C++ compile scripts were replaced explicitly and verified against the fork.
+  Ansible now reconciles the deployed compile bundles with the pinned DOMserver image.
   A future reset requires separate approval and an independent restore check.
 - [ ] Preview the SSH migration one host at a time with the console available. Replace the old
   controller key, prove a fresh login, then revoke the old key. Verify the SSH drop-in, effective
