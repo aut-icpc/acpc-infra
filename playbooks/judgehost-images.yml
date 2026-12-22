@@ -1,0 +1,60 @@
+# Remove judgehost images other than the pinned one, to free disk. Going back to an older
+# release then needs a download. Preview with --check.
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
+- name: Remove unused judgehost images, one VM at a time
+  hosts: domjudge_judgehosts
+  serial: 1
+  any_errors_fatal: true
+  become: true
+  gather_facts: false
+  vars:
+    pinned_digest: "{{ domjudge_judgehost_image.split('@')[1] }}"
+    # docker.io/owner/name:tag@digest -> owner/name, as Docker lists it
+    image_repository: "{{ domjudge_judgehost_image.split('@')[0] | regex_replace('^docker\\.io/', '') | regex_replace(':[^/:]+$', '') }}"
+  pre_tasks:
+    - name: Select the SSH port
+      ansible.builtin.import_tasks: tasks/connection.yml
+  tasks:
+    - name: List this repository's image digests
+      ansible.builtin.command:
+        argv: [docker, image, ls, --digests, --format, "{{ '{{.Digest}}' }}", "{{ image_repository }}"]
+      register: image_digests
+      check_mode: false
+      changed_when: false
+
+    - name: List the images of all containers, stopped ones included
+      ansible.builtin.command:
+        argv: [docker, ps, --all, --no-trunc, --format, "{{ '{{.Image}}' }}"]
+      register: container_images
+      check_mode: false
+      changed_when: false
+
+    - name: Require the pinned image to be present and used by every worker
+      ansible.builtin.assert:
+        that:
+          - pinned_digest is match('^sha256:[0-9a-f]{64}$')
+          - pinned_digest in image_digests.stdout_lines
+          - container_images.stdout_lines | select('search', pinned_digest) | length == domjudge_daemon_ids | length
+          - container_images.stdout_lines | reject('search', pinned_digest) | select('search', 'judgehost') | length == 0
+
+    - name: Remove the unused images (never forced, so Docker refuses one in use)
+      ansible.builtin.command:
+        argv: [docker, image, rm, "{{ image_repository }}@{{ item }}"]
+      loop: "{{ image_digests.stdout_lines | unique | select('match', '^sha256:') | difference([pinned_digest]) }}"
+      changed_when: true
+
+    - name: Read the workers' health and free disk
+      ansible.builtin.shell: "docker ps --format '{{ '{{.Names}} {{.Status}}' }}'; df -h / | tail -n 1"
+      register: after
+      check_mode: false
+      changed_when: false
+
+    - name: Show them
+      ansible.builtin.debug:
+        var: after.stdout_lines
+
+    - name: Require every worker to be healthy before the next VM
+      ansible.builtin.assert:
+        that: after.stdout_lines | select('search', '\(healthy\)') | length == domjudge_daemon_ids | length

@@ -1,0 +1,63 @@
+# Disable test accounts in DOMjudge. Submissions, teams and passwords stay. Preview with --check.
+# To enable them again: -e accounts_enabled=true
+- name: Deployment stage
+  ansible.builtin.import_playbook: stage-warning.yml
+
+- name: Disable DOMjudge test accounts
+  hosts: domjudge_servers
+  gather_facts: false
+  vars:
+    accounts_enabled: false
+    # demo comes with DOMjudge, team01 was the first test team, acpcperf01-70 are live_rehearsal.py's
+    test_accounts: "{{ ['demo', 'team01'] + (range(1, 71) | map('regex_replace', '^(.)$', '0\\1') | map('regex_replace', '^', 'acpcperf') | list) }}"
+    api: "https://{{ ansible_host }}:{{ domjudge_https_port }}/api/v4/users"
+    selected: "{{ all_users.json | selectattr('username', 'in', test_accounts) | list }}"
+  module_defaults:
+    ansible.builtin.uri:
+      ca_path: "{{ acpc_pki_dir ~ '/ca.crt' }}"
+      use_proxy: false
+      follow_redirects: none
+      url_username: admin
+      url_password: "{{ lookup('ansible.builtin.unvault', acpc_pki_dir ~ '/domjudge-admin.vault') | trim }}"
+      force_basic_auth: true
+  tasks:
+    - name: Read the accounts
+      ansible.builtin.uri:
+        url: "{{ api }}"
+      register: all_users
+      delegate_to: localhost
+      check_mode: false
+      no_log: true
+
+    - name: Accept only plain team accounts
+      ansible.builtin.assert:
+        that:
+          - selected | length > 0
+          - selected | rejectattr('roles', 'equalto', ['team']) | list | length == 0
+        quiet: true
+
+    - name: Show what changes
+      ansible.builtin.debug:
+        msg: "{{ selected | rejectattr('enabled', 'equalto', accounts_enabled | bool) | map(attribute='username') | list }} -> enabled {{ accounts_enabled | bool }}"
+
+    # PUT clears the fields it is not given, except the password: send back everything that was read
+    - name: Set the accounts' state
+      ansible.builtin.uri:
+        url: "{{ api }}/{{ item.id }}"
+        method: PUT
+        body_format: json
+        body:
+          id: "{{ item.id }}"
+          username: "{{ item.username }}"
+          name: "{{ item.name }}"
+          email: "{{ item.email }}"
+          ip: "{{ item.ip }}"
+          team_id: "{{ item.team_id }}"
+          roles: "{{ item.roles }}"
+          enabled: "{{ accounts_enabled | bool }}"
+        status_code: [200, 201]
+      loop: "{{ selected | rejectattr('enabled', 'equalto', accounts_enabled | bool) | list }}"
+      loop_control:
+        label: "{{ item.username }}"
+      changed_when: true
+      delegate_to: localhost

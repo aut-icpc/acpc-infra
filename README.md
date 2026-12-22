@@ -237,6 +237,17 @@ when the admin vault is available. To preview just this setting on an existing
 server, run `.venv/bin/ansible-playbook playbooks/domjudge-parallel.yml --ask-become-pass --vault-id acpc-pki@prompt --check --diff`.
 Remove `--check --diff` to apply. This keeps the current workers and images.
 
+After an upgrade is proven, `playbooks/judgehost-images.yml` removes every judgehost image except the
+pinned one, one VM at a time (about 3.3 GB each on December 22, 2026). Rolling back then needs a download:
+
+```sh
+ansible-playbook playbooks/judgehost-images.yml --ask-become-pass --check
+ansible-playbook playbooks/judgehost-images.yml --ask-become-pass
+```
+
+`playbooks/domjudge-disable-accounts.yml` disables the test accounts: see
+[control operations](docs/control.md#a-contest-day-playbookscontest-dayyml).
+
 See [DOMjudge operations and versions](docs/domjudge.md) for the images,
 what the role does and why, compile-script versions, languages, backups,
 restores and upgrades.

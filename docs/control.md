@@ -88,6 +88,17 @@ ansible-playbook playbooks/site.yml --tags maintenance --ask-become-pass
 ```
 
 Then `systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer` must print `disabled` twice on each VM.
+To stop them earlier, without locking the roster, add `-e deployment_stage=contest` to this one command (done
+December 22, 2026). Until the inventory itself says `contest`, a full `site.yml` run or this tag without
+that variable turns them on again.
+
+Disable the test accounts in DOMjudge (`demo`, `team01`, `acpcperf01`–`70`; done December 22, 2026). Their
+submissions stay. Before a load rehearsal, enable them again with `-e accounts_enabled=true`:
+
+```sh
+ansible-playbook playbooks/domjudge-disable-accounts.yml --vault-id acpc-pki@prompt --check
+ansible-playbook playbooks/domjudge-disable-accounts.yml --vault-id acpc-pki@prompt
+```
 
 Check that `sudo acpc-backup-admin preflight` now refuses changes. The controller also enforces
 the contest lock. For a different day, return the inventory to test stage **between sessions**
