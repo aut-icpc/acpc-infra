@@ -11,7 +11,7 @@ a separate decision.
 | --- | --- | --- |
 | acm1 | 9.0.3-acpc.1, demo contest, MariaDB, 15-minute dumps, HTTPS for all clients, parallel judging | Contest problems and configuration |
 | acm2–4 | Nine workers, CPUs 1–3, precompiled headers, GCC 14 C23/C++23, Kotlin and PyPy 3.11 | None |
-| acm5 | Per-team restic, API, manual PDF printing, Prometheus and Grafana | Backup mounts that survive one damaged filesystem, its alert, seats first on printed pages |
+| acm5 | Per-team restic, API with desks and PC health, manual PDF printing, Prometheus and Grafana (`control.yml` and `monitoring.yml` applied December 22) | None |
 
 The [capacity evidence](docs/capacity.md) includes the measured demo, historical traffic and the
 nine-worker projection. The [incident report](docs/acm4-incident.md) explains why worker progress
