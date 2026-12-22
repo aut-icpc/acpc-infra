@@ -108,10 +108,17 @@ extra variable on a live contest.
 ## Map physical desks
 
 On acm5 run `sudo acpc-pcs --walk` and walk the lab with the terminal open. Enter one line
-such as `A1B2C3 Lab 2 / 14` per PC, using the login screen's six hex digits. A blank line ends
-the session. One-off commands are `sudo acpc-pcs --assign A1B2C3 "Lab 2 / 14"` and
-`sudo acpc-pcs --unassign A1B2C3`. If a suffix is ambiguous use the full MAC from
-`acpc-record id` on the PC. An unreported PC must first send a boot record or heartbeat.
+such as `A1B2C3 R01-D01` per PC, using the login screen's six hex digits. A blank line ends
+the session. One-off commands are `sudo acpc-pcs --assign A1B2C3 R01-D01` and
+`sudo acpc-pcs --unassign A1B2C3`. Write desks like the roster's seats (`R01-D01`): `acpc-pcs`
+then warns about a team logged in at another desk than its seat.
+
+**The PC need not be online** and need not ever have reported. Its desk is saved under the six digits
+and shown from its first report on. Until then `acpc-pcs` lists it as `waiting`, at the end of
+the walk too: once all PCs are online, whatever still waits is a typo (`--unassign` it) or a PC
+without network. If two PCs share the six digits, neither gets the desk: use the full MAC from
+`acpc-record id` on the PC (it needs a network connection). The login screen shows the digits only on
+a PC with exactly one Ethernet adapter.
 
 The local staff command updates `/var/lib/acpc-api/locations.json` atomically and refuses
 duplicate desks. Keep a private copy with the setup records. The API stamps new records with

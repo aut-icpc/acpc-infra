@@ -5,7 +5,8 @@ image's docs/acpc-api.md). Run with sudo: the records are root's.
   acpc-pcs                      one line per PC (MAC): address, last heard, last boot, the team at it, the
                                 image's and the team list's versions, the clock, the disk cache
   acpc-pcs --walk               enter MAC suffix and desk pairs as you walk through a lab
-  acpc-pcs --assign A1B2C3 "Lab 2 / 14"   assign a desk by full MAC or unique six-digit suffix
+  acpc-pcs --assign A1B2C3 "Lab 2 / 14"   assign a desk by full MAC or six-digit suffix. A PC that has
+                                not reported yet is saved too, and gets its desk when it first does
   acpc-pcs --unassign A1B2C3              free a desk before replacing its PC
   acpc-pcs --since 2h           only PCs heard of in the last 2 hours (also 30m, 1d)
   acpc-pcs --ips [--since 2h]   only the addresses, one per line (for ssh or an Ansible inventory)
@@ -16,7 +17,8 @@ image's docs/acpc-api.md). Run with sudo: the records are root's.
 Warnings below the table: a PC on another image or team list than expected (/etc/acpc-api/expected.json,
 written by playbooks/contest-day.yml), a PC not heard of for 12 minutes (off, or its network is down), a
 clock chrony has not synchronised, a PC without its disk cache's copy complete or without a data area,
-a team logged in on two PCs, two PCs with one address. The address is the one the request came from (the
+a team logged in on two PCs, a team at another desk than its seat (when both are written the same way, like
+R01-D01), two PCs with one address, desks whose PC has not reported yet (offline, or a typo). The address is the one the request came from (the
 PC also reports its own; a difference is marked "!").
 """
 import argparse, fcntl, ipaddress, json, os, re, sys, tempfile, time
@@ -114,6 +116,37 @@ def locations(path):
         return {}
 
 
+def desks(mapping, machines):
+    """(MAC -> desk, waiting key -> desk). A key is a full MAC or a six-digit suffix. A suffix counts only
+    while exactly one PC that reported has it: never guess between two."""
+    found, waiting = {}, {}
+    for key, desk in mapping.items():
+        matches = [m for m in machines if m.endswith(key)]
+        if len(matches) == 1 and (key == matches[0] or matches[0] not in mapping):
+            found[matches[0]] = desk
+        else:
+            waiting[key] = desk
+    return found, waiting
+
+
+def show_waiting(mapping, machines):
+    for key, desk in sorted(desks(mapping, machines)[1].items(), key=lambda i: i[1]):
+        why = ("several PCs have this code: assign the full MAC" if any(m.endswith(key) for m in machines)
+               else "no such PC has reported yet (offline, or a typo?)")
+        print(f"waiting: {key.upper()} {desk}: {why}")
+
+
+def label(s):
+    """A desk or seat for comparing: R1-d2 is R01-D02"""
+    return re.sub(r"\d+", lambda m: str(int(m[0])), s.strip().casefold())
+
+
+def wrong_seat(desk, seat):
+    """True when both are written the same way (R01-D01 and R02-D04, not Lab 2 / 14) and differ"""
+    a, b = label(desk), label(seat)
+    return bool(a and b) and a != b and re.sub(r"\d+", "0", a) == re.sub(r"\d+", "0", b)
+
+
 def assign(path, rows, ident, desk):
     ident = ident.lower().replace(":", "").replace("-", "")
     if not re.fullmatch(r"[a-f0-9]{6}(?:[a-f0-9]{6})?", ident):
@@ -121,22 +154,35 @@ def assign(path, rows, ident, desk):
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         mapping = locations(path)
-        matches = {r["machine"] for r in rows} | set(mapping)
-        matches = [m for m in matches if m.endswith(ident)]
-        if len(matches) != 1:
-            sys.exit("Unknown or ambiguous PC. Check the last heartbeat and use the full MAC.")
-        mac = matches[0]
+        reported = {r["machine"] for r in rows}
+        macs = reported | {k for k in mapping if len(k) == 12}
+        matches = sorted(m for m in macs if m.endswith(ident))
+        if len(matches) > 1 and not (desk is None and ident in mapping):
+            sys.exit(f"Several PCs end in {ident.upper()}: {' '.join(matches)}. Use the full MAC.")
+        key = matches[0] if len(matches) == 1 else ident
+        # what this PC has now: under its MAC, or under its suffix if no other PC shares that
+        code = key[-6:]
+        mine = {key} | ({code} if not any(m.endswith(code) for m in macs - {key}) else set())
+        held = [mapping[k] for k in sorted(mine) if k in mapping]
         if desk is None:
-            mapping.pop(mac, None)
+            if not matches and not held:
+                sys.exit("Unknown PC, and no desk is waiting for it")
         else:
             desk = desk.strip()
             if not desk or len(desk) > 64 or not desk.isprintable():
                 sys.exit("Use 1 to 64 printable characters for the desk")
-            if any(k != mac and v.casefold() == desk.casefold() for k, v in mapping.items()):
-                sys.exit("Desk already assigned. Use --unassign on its old PC first.")
-            if mac in mapping and mapping[mac] != desk:
-                sys.exit(f"Already assigned to {mapping[mac]}. Use --unassign first.")
-            mapping[mac] = desk
+            if held and held[0] != desk:
+                sys.exit(f"Already assigned to {held[0]}. Use --unassign first.")
+            # the full MAC settles which of several PCs an ambiguous suffix meant
+            if mapping.get(code, "").casefold() == desk.casefold():
+                mine.add(code)
+            other = [k for k, v in mapping.items() if k not in mine and v.casefold() == desk.casefold()]
+            if other:
+                sys.exit(f"Desk already assigned to {other[0].upper()}. Use --unassign {other[0].upper()} first.")
+        for k in mine:
+            mapping.pop(k, None)
+        if desk is not None:
+            mapping[key] = desk
         # The state directory is private. The service runs as a dynamic user.
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as f:
             json.dump(mapping, f, ensure_ascii=False, sort_keys=True, indent=2)
@@ -144,7 +190,8 @@ def assign(path, rows, ident, desk):
             os.fchmod(f.fileno(), 0o644)
             os.fsync(f.fileno())
         os.replace(f.name, path)
-        print(f"{mac}  {desk or 'unassigned'}")
+        print(f"{key}  {desk or 'unassigned'}"
+              + ("  (saved; waiting for this PC's first report)" if desk and key not in reported else ""))
 
 
 def main():
@@ -164,7 +211,9 @@ def main():
     try:
         records = load(a.records)
     except FileNotFoundError:
-        sys.exit(f"acpc-pcs: no records yet ({a.records})")
+        if not (a.walk or a.assign or a.unassign):
+            sys.exit(f"acpc-pcs: no records yet ({a.records})")
+        records = []        # desks can be entered before any PC has reported
     except PermissionError:
         sys.exit("acpc-pcs: run it with sudo")
     path = Path(a.records).with_name("locations.json")
@@ -173,14 +222,16 @@ def main():
             print(line)
         return
     if a.walk:
-        print("Read PC on the login screen, e.g. A1B2C3 Lab 2 / 14. Blank line to exit.")
+        print("Read PC on the login screen, e.g. A1B2C3 Lab 2 / 14. The PC may be offline. Blank line to exit.")
         while True:
             try:
                 line = input("PC desk> ").strip()
+                if Path(a.records).exists():
+                    records = load(a.records)
                 if not line:
-                    return
+                    return show_waiting(locations(path), {r["machine"] for r in records})
                 ident, desk = line.split(maxsplit=1)
-                assign(path, pcs(load(a.records)), ident, desk)
+                assign(path, pcs(records), ident, desk)
             except EOFError:
                 return
             except ValueError:
@@ -201,8 +252,10 @@ def main():
         expected = {}
     rows = pcs(records)
     mapping = locations(path)
+    machines = {row["machine"] for row in rows}
+    placed = desks(mapping, machines)[0]
     for row in rows:
-        row["desk"] = mapping.get(row["machine"], "")
+        row["desk"] = placed.get(row["machine"], "")
     if a.since:
         rows = [p for p in rows if (p["seen_t"] or 0) >= time.time() - a.since]
     rows.sort(key=lambda p: tuple(int(x) for x in p["peer"].split(".")) if p["peer"].count(".") == 3 else (999,))
@@ -245,6 +298,9 @@ def main():
             print(f"warning: {m} ({p['peer']}): the disk copy is {p['clone']}: the stick must stay in")
         if p.get("pcdata") is False:
             print(f"warning: {m} ({p['peer']}): no data area (no disk cache): no team list across boots, no local backups")
+    for p in rows:
+        if p["team"] and wrong_seat(p["desk"], p["location"]):
+            print(f"warning: team {p['team']} is at desk {p['desk']}, its seat is {p['location']} ({p['machine']})")
     seen = {}
     for p in rows:
         if p["team"]:
@@ -258,6 +314,7 @@ def main():
     for ip, macs in sorted(addr.items()):
         if len(macs) > 1:
             print(f"warning: {ip} was last used by {len(macs)} PCs: {' '.join(macs)} (DHCP gave it out again?)")
+    show_waiting(mapping, machines)
 
 
 if __name__ == "__main__":

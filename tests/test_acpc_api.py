@@ -108,7 +108,8 @@ class ApiTests(unittest.TestCase):
                                    *args], text=True, capture_output=True, check=check)
 
         self.post("/v1/boots", self.FACTS)
-        self.assertNotEqual(command("--assign", "999999", "No PC", check=False).returncode, 0)
+        self.assertNotEqual(command("--assign", "99999", "No PC", check=False).returncode, 0)
+        self.assertNotEqual(command("--unassign", "999999", check=False).returncode, 0)
         walk = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path, "--walk"],
                               input="123456 Lab A 14\n\n", text=True, capture_output=True, check=True)
         self.assertIn("525400123456  Lab A 14", walk.stdout)
@@ -130,6 +131,54 @@ class ApiTests(unittest.TestCase):
         command("--unassign", "52:54:00:12:34:56")
         command("--assign", "aaaaaa123456", "Lab A 14")
         self.assertEqual(self.records()[1]["desk"], "Lab A 14")  # immutable history
+
+    def test_desks_before_the_first_report(self):
+        def command(*args, check=True, stdin=None):
+            return subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path,
+                                   *args], text=True, capture_output=True, check=check, input=stdin)
+
+        def saved():
+            return json.loads((Path(self.dir) / "locations.json").read_text())
+
+        # nothing has reported at all, not even a records file
+        walk = command("--walk", stdin="123456 R01-D01\nABCDEF R01-D03\n123456 R09-D09\nBBBBBB r01-d01\n\n").stdout
+        self.assertEqual(saved(), {"123456": "R01-D01", "abcdef": "R01-D03"})
+        self.assertIn("Already assigned to R01-D01", walk)
+        self.assertIn("Desk already assigned to 123456", walk)
+        self.assertIn("waiting: ABCDEF R01-D03", walk)
+        # the PC's first report gets its desk, in the log and in the table
+        self.post("/v1/boots", self.FACTS)
+        self.assertEqual(self.records()[-1]["desk"], "R01-D01")
+        out = command().stdout
+        self.assertRegex(out, r"525400123456  R01-D01 ")
+        self.assertNotIn("waiting: 123456", out)
+        self.assertIn("waiting: ABCDEF R01-D03", out)
+        # a second PC with the same six digits: neither is guessed, the full MAC settles it
+        self.post("/v1/boots", dict(self.FACTS, machine="aaaaaa123456"), idem="other-pc-1")
+        self.assertEqual(self.records()[-1]["desk"], "")
+        self.assertEqual({r["desk"] for r in json.loads(command("--json").stdout)}, {""})
+        self.assertIn("several PCs have this code", command().stdout)
+        command("--assign", "52:54:00:12:34:56", "R01-D01")
+        self.assertEqual(saved(), {"525400123456": "R01-D01", "abcdef": "R01-D03"})
+        # a typo is taken back by its code; a full MAC can wait too
+        command("--unassign", "ABCDEF")
+        command("--assign", "cccccc000001", "R01-D05")
+        self.assertEqual(saved(), {"525400123456": "R01-D01", "cccccc000001": "R01-D05"})
+        self.post("/v1/boots", dict(self.FACTS, machine="cccccc000001"), idem="other-pc-2")
+        self.assertEqual(self.records()[-1]["desk"], "R01-D05")
+
+    def test_team_at_another_desk(self):
+        pcs = load(FILES / "acpc-pcs", "pc_inventory")
+        self.assertTrue(pcs.wrong_seat("R01-D01", "R02-D04"))
+        self.assertFalse(pcs.wrong_seat("r1-d4", "R01-D04"))
+        self.assertFalse(pcs.wrong_seat("Lab 2 / 14", "R02-D04"))       # written another way: no comparison
+        self.assertFalse(pcs.wrong_seat("", "R02-D04"))
+        subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path, "--assign", "123456",
+                        "Room 2 / Seat 15"], check=True, capture_output=True)
+        self.post("/v1/logins", dict(self.FACTS, event="login"), "team01", TOKENS["team01"])
+        out = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path], text=True,
+                             capture_output=True, check=True).stdout
+        self.assertIn("team team01 is at desk Room 2 / Seat 15, its seat is Room 2 / Seat 14", out)
 
     def test_health(self):
         with urllib.request.urlopen(self.base + "/v1/health", timeout=5) as r:

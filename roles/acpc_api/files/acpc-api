@@ -54,6 +54,7 @@ class Store:
 
     def __init__(self, path):
         self.path, self.lock, self.seen, self.n = path, threading.Lock(), {}, 0
+        self.macs = set()        # every PC that ever reported
         cutoff = time.time() - IDEM_KEEP
         try:
             with open(path) as f:
@@ -63,6 +64,7 @@ class Store:
                     except ValueError:
                         continue
                     self.n += 1
+                    self.macs.add(r.get("machine", ""))
                     if r.get("idem") and r.get("t", 0) > cutoff:
                         self.seen[r["by"], r["idem"]] = r
         except FileNotFoundError:
@@ -79,10 +81,15 @@ class Store:
             self.n += 1
             rec = dict(rec, id=self.n, t=round(now, 3), time=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
                        by=by, idem=idem)
-            # Desks belong to MACs. Only the local staff command may change them.
+            self.macs.add(rec["machine"])
+            # Desks belong to MACs. Only the local staff command (acpc-pcs) may change them. A desk entered
+            # before its PC first reported is under the MAC's last six digits: used if only one PC has them.
             try:
                 with open(os.path.join(os.path.dirname(self.path), "locations.json")) as f:
-                    rec["desk"] = json.load(f).get(rec["machine"], "")
+                    desks = json.load(f)
+                code = rec["machine"][-6:]
+                alone = sum(m.endswith(code) for m in self.macs) == 1
+                rec["desk"] = desks.get(rec["machine"]) or (desks.get(code, "") if alone else "")
             except FileNotFoundError:
                 rec["desk"] = ""
             with open(self.path, "a") as f:
