@@ -204,8 +204,9 @@ class PrintStore:
         with self.lock:
             now = time.time()
             stamp = time.strftime("%H:%M", time.localtime(now))
-            seat = f", seat {job['location']}" if job["location"] else ""
-            left = f"{job['teamname']} ({job['team']}){seat}: {job['original']}"[:70]
+            # what the runner needs first: a long team or file name is what gets cut
+            seat = f"seat {job['location']}  " if job["location"] else ""
+            left = f"{seat}{job['team']} ({job['teamname']}): {job['original']}"[:70]
             pdf, pages = make_pdf(text, lambda n, of: (left, f"{stamp}  page {n} of {of}"))
             used = self.used(job["team"], now)
             if used + pages > self.limit:

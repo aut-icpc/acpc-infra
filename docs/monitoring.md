@@ -84,7 +84,7 @@ ansible-playbook playbooks/monitoring.yml --limit vm.acm1:vm.acm5 --tags judge_m
 ```
 
 
-## Pending rollout for nine workers
+## Workers, backups and PC health
 
 Reapply this playbook after changing worker counts. Check all nine poll ages and test the alerts.
 The server collector reports initial submissions only for oldest wait and verdict p95. The p95

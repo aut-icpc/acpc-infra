@@ -8,5 +8,5 @@ deployment_stage_note: >-
 # ACPC's PKI (the private repository aut-icpc/acpc-pki: CA, the judge's and vm.acm5's certificates, keys
 # vault-encrypted with vault ID acpc-pki): check it out next to this repository, or point ACPC_PKI_DIR at it.
 acpc_pki_dir: "{{ lookup('env', 'ACPC_PKI_DIR') or (playbook_dir ~ '/../../acpc-pki') }}"
-# DOMjudge's server (also read by vm.acm5's print queue, which takes jobs only from it)
+# DOMjudge's server (also read by vm.acm5's print API, which takes jobs only from it)
 domjudge_server_host: vm.acm1

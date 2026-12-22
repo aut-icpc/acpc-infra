@@ -2,6 +2,7 @@
 """acpc-monitor-textfile DIR: writes DIR/acpc.prom for node_exporter's textfile collector (role monitoring,
 docs/monitoring.md), every 5 minutes from a systemd timer:
   acpc_backup_team_used_bytes / _size_bytes{team}    each team's backup filesystem (role backup_server)
+  acpc_backup_teams_not_mounted                      teams whose filesystem is not mounted: no server backups
   acpc_cert_expiry_timestamp_seconds{endpoint}       when the judge's and this VM's certificates expire
 Arguments after DIR: NAME=HOST:PORT endpoints, checked against /etc/acpc-monitoring/ca.crt."""
 import os, socket, ssl, sys, time
@@ -19,14 +20,19 @@ def main(out_dir, endpoints):
         teams = sorted(os.listdir(DATA))
     except OSError:
         teams = []
+    not_mounted = 0
     for team in teams:
         path = os.path.join(DATA, team)
         if not os.path.ismount(path):
+            not_mounted += 1
             continue
         st = os.statvfs(path)
         size, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
         lines += [f'acpc_backup_team_used_bytes{{team="{team}"}} {size - free}',
                   f'acpc_backup_team_size_bytes{{team="{team}"}} {size}']
+    lines += ["# HELP acpc_backup_teams_not_mounted Teams whose backup filesystem is not mounted.",
+              "# TYPE acpc_backup_teams_not_mounted gauge",
+              f"acpc_backup_teams_not_mounted {not_mounted}"]
     lines += ["# HELP acpc_cert_expiry_timestamp_seconds When the certificate an endpoint serves expires.",
               "# TYPE acpc_cert_expiry_timestamp_seconds gauge"]
     ctx = ssl.create_default_context(cafile=CA)

@@ -57,7 +57,9 @@ Only the already published digest can be pushed with `--tags pcs`. PCs verify si
 and require a later timestamp. The heartbeat also picks up changes within about five minutes.
 
 1. Import teams then accounts over verified HTTPS. Stop on failure before touching backups.
-   Disable obsolete accounts separately. The import does not delete them.
+   Disable obsolete accounts separately. The import does not delete them. **It clears every team's
+   affiliation** (the roster carries none), so set affiliations after the last import of the day and
+   again after any later one.
 2. Reload the backup server, rechecking the version before any purge. Publish the signed list,
    restart the API and check health. An identical version keeps backups.
 3. Push through the control VM. Verify all desk, team, image and roster columns with `sudo acpc-pcs`.
@@ -77,6 +79,15 @@ dedicated settings tag to persist that lock on acm5 without restarting services.
 ```sh
 ansible-playbook playbooks/control.yml --tags roster_lock --ask-become-pass
 ```
+
+Also stop the automatic package updates on all five VMs. An unattended upgrade that restarts networking
+during the contest is the suspected cause of the [acm4 incident](acm4-incident.md):
+
+```sh
+ansible-playbook playbooks/site.yml --tags maintenance --ask-become-pass
+```
+
+Then `systemctl is-enabled apt-daily.timer apt-daily-upgrade.timer` must print `disabled` twice on each VM.
 
 Check that `sudo acpc-backup-admin preflight` now refuses changes. The controller also enforces
 the contest lock. For a different day, return the inventory to test stage **between sessions**

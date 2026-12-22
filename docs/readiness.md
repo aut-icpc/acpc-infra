@@ -84,6 +84,8 @@ A second front end cannot recover a missing database. Both VMs also share the st
 1. Record outage time, pause contest operations with the jury, inform teams and preserve logs.
    Identify network, VM, database or application failure at the console. Inspect disk space,
    service status and the latest successful dump. Restart only the affected component first.
+   After any restart of the DOMserver or its TLS proxy, ask teams to reload the DOMjudge page. A
+   page whose refresh met the outage stops updating by itself, and verdicts look stuck.
 2. Keep the existing volumes if usable. Escalate a failed boot or storage issue to IT. If recovery
    requires another VM, prevent writes to the original before bringing up any restored system.
    Use [the restore procedure](domjudge.md#backups) and the matching images. Verify the address,
@@ -99,11 +101,12 @@ A second front end cannot recover a missing database. Both VMs also share the st
   Time jury solutions on all nine workers under contention. Investigate deviations over 5%.
   Target ≤ 30 seconds for a worst accepted judging. Use at least 256 MiB unless every language
   has been checked at another limit. Prewarm all problems on every worker and verify coverage.
-- [ ] Import affiliations, teams, room/seat assignments, problems, validators, schedule, scoring,
+- [ ] Import teams (affiliations only after the last roster import, which clears them), room/seat assignments, problems, validators, schedule, scoring,
   time and memory limits. Validate all statements and samples. Disable demo and stale accounts,
   remove test data from public views and verify credentials for jury, print and balloon staff.
 - [ ] Confirm final signed day list, image versions and desk map. Check spare media and machines.
-  Set `deployment_stage: contest` and update its note after the final import. Reapply
+  Set `deployment_stage: contest` and update its note after the final import. Apply
+  `playbooks/site.yml --tags maintenance` to stop package updates on the five VMs. Reapply
   [the roster lock settings](control.md#a-contest-day-playbookscontest-dayyml). Verify both locks,
   the read-only status command and the continued availability of backups.
   Assign owners for recovery, printing, network, jury announcements and closing checks.

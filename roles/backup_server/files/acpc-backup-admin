@@ -25,7 +25,8 @@ teams() { ls "$IMG" 2>/dev/null | sed -n 's/\.xfs$//p'; }
 
 mount_one() {
 	mkdir -p "$DATA/$1"
-	mountpoint -q "$DATA/$1" || mount -o loop,nodev,nosuid,noexec "$IMG/$1.xfs" "$DATA/$1"
+	# not mounted: left to root, so rest-server cannot fill the VM's own disk in its place
+	mountpoint -q "$DATA/$1" || mount -o loop,nodev,nosuid,noexec "$IMG/$1.xfs" "$DATA/$1" || return 1
 	chown rest-server:rest-server "$DATA/$1"
 	chmod 0700 "$DATA/$1"
 }
@@ -110,7 +111,11 @@ preflight) echo "Roster changes enabled" ;;
 version) if [ -f "$VERSION" ]; then cat "$VERSION"; else echo none; fi ;;
 load) shift; cmd_load "$@" ;;
 purge) shift; cmd_purge "$@" ;;
-mount) for t in $(teams); do mount_one "$t"; done ;;
+mount)
+	# one damaged filesystem must not keep every other team's server away (rest-server requires this unit);
+	# acpc-monitor-textfile reports it
+	for t in $(teams); do mount_one "$t" || echo "$t: its filesystem cannot be mounted" >&2; done
+	;;
 umount) for t in $(teams); do umount_one "$t"; done ;;
 status)
 	echo "team list $(cat "$VERSION" 2>/dev/null || echo none)"

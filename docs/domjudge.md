@@ -142,7 +142,7 @@ package list, which showed neither gcc 14's use nor PyPy's.
   at a 2 GB limit). The image's `runc` and `runcpp` set a 2 GB stack; DOMjudge's runguard runs every program
   with an unlimited stack, inside the memory limit.
 * PyPy: **PyPy's own build** `pypy3.11-v7.3.18-linux64` (the image's `/opt`; sha256 from pypy.org), in the
-  chroot at the same path with `pypy3` on its PATH; Ubuntu's PyPy 3.9 is no longer installed. Kotlin 1.9.24
+  chroot under `/usr/local/lib` (moved there when a worker starts) with `pypy3` on its PATH; Ubuntu's PyPy 3.9 is no longer installed. Kotlin 1.9.24
   as before.
 * Ubuntu's packages: `snapshot.ubuntu.com` at **2025-09-15** (the workflow's `UBUNTU_SNAPSHOT`), which holds
   1,710 of the image's 1,724 package versions, among them gcc-13/g++-13 13.3.0-6ubuntu2~24.04, gcc-14/g++-14
@@ -354,7 +354,7 @@ admin, for a demo team) and requires all accepted; the C one uses `constexpr` (C
 `std::println` (C++23, GCC 14), the Python one `match` (Python 3.10+), so it also checks the World Finals 2026
 flags and versions. Kotlin gives no main class. The play also calls the configuration checker.
 Warnings require review and errors fail the play. The December 5 test used the older toolchain.
-The new release still requires a live test.
+The release passed this test in all five languages on December 19.
 
 After deploying, run the contest-day checklist (CEIT-SSC/acm-knowledge-sharing,
 `domjudge/domjudge_checklist.md`), open the config checker, and submit sample solutions in every
@@ -449,8 +449,8 @@ test submissions. The normal deployment also checks poll freshness.
 ## Precompiled C++ header
 
 Since 2026-12-13 the role builds or verifies `bits/stdc++.h.gch` inside every judgehost's
-`/chroot/domjudge` after Compose starts. The deployed acpc.2 compiler uses g++ 13 and GNU C++20.
-Images with g++-14 use GNU C++23. Both use the matching `-g -O2 -static` settings. The script
+`/chroot/domjudge` after Compose starts. The deployed release uses g++-14 with GNU C++23.
+Images before `9.0.2-acpc.3` used g++ 13 with GNU C++20. Both use the matching `-g -O2 -static` settings. The script
 checks GCC's `-H` trace for an actual PCH hit and runs a probe that must output 42.
 The compiler can fall back to ordinary includes when macros, preceding code or flags differ.
 Recheck the C++ compile script in the database on upgrades. The [offline compiler checks](judgehost-replay.md#compiler-checks)

@@ -9,9 +9,9 @@ a separate decision.
 
 | Host | Last verified | Next deployment |
 | --- | --- | --- |
-| acm1 | 9.0.2-acpc.2, demo contest, MariaDB, 15-minute dumps, TLS | 9.0.3 ACPC release, verified HTTPS for all clients, contest configuration and parallel judging |
-| acm2–4 | Six workers total with precompiled headers | Nine on the same guests, CPUs 1–3, GCC 14 C23/C++23, Kotlin and PyPy 3.11 |
-| acm5 | Per-team restic, API, manual PDF printing, Prometheus and Grafana | Desk registry, backup health, queue latency, new alerts and safer roster changes |
+| acm1 | 9.0.3-acpc.1, demo contest, MariaDB, 15-minute dumps, HTTPS for all clients, parallel judging | Contest problems and configuration |
+| acm2–4 | Nine workers, CPUs 1–3, precompiled headers, GCC 14 C23/C++23, Kotlin and PyPy 3.11 | None |
+| acm5 | Per-team restic, API, manual PDF printing, Prometheus and Grafana | Backup mounts that survive one damaged filesystem, its alert, seats first on printed pages |
 
 The [capacity evidence](docs/capacity.md) includes the measured demo, historical traffic and the
 nine-worker projection. The [incident report](docs/acm4-incident.md) explains why worker progress
@@ -73,7 +73,8 @@ Alternatively use system Ansible with `ANSIBLE_CONFIG=$PWD/ansible.cfg` and omit
 `.venv/bin/` prefix. Install the Python packages used by the tests, including PyYAML,
 Jinja2 and bcrypt. The Docker Compose CLI validates rendered files without a running daemon.
 No third-party Ansible collections are required. The full rollout also reads the adjacent
-private acpc-pki and icpc-image checkouts. See [control operations](docs/control.md).
+private acpc-pki and icpc-image checkouts, and domjudge-2026 (or `ACPC_DOMJUDGE_DIR`) for the two
+corrected controllers. See [control operations](docs/control.md).
 
 Ansible connects as `sshuser` using its dedicated, passphrase-free Ed25519 key
 at `~/.ssh/acm_ansible`. Its public key is `~/.ssh/acm_ansible.pub`; both are

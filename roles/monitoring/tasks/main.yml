@@ -84,6 +84,7 @@
     - {src: provisioning/datasources/prometheus.yml, dest: provisioning/datasources/prometheus.yml}
     - {src: provisioning/dashboards/acpc.yml, dest: provisioning/dashboards/acpc.yml}
     - {src: dashboards/acpc-overview.json, dest: dashboards/acpc-overview.json}
+  register: monitoring_grafana_provisioning
 
 # vm.acm5's certificate (role backup_server installs it for rest-server and acpc-api)
 - name: Give Grafana the certificate, its key and the admin password
@@ -124,7 +125,6 @@
       loop:
         - {src: acpc-monitor-textfile, dest: /usr/local/sbin/acpc-monitor-textfile, mode: '0755'}
         - {content: "{{ lookup('ansible.builtin.file', monitoring_ca_file) }}\n", dest: /etc/acpc-monitoring/ca.crt, mode: '0644'}
-      register: monitoring_textfile_files
     - name: Install the service and timer
       ansible.builtin.copy:
         dest: "/etc/systemd/system/{{ item.name }}"
@@ -175,11 +175,15 @@
       register: monitoring_up
       changed_when: (monitoring_up.stdout ~ monitoring_up.stderr) is search('Creat|Start|Recreat')
 
-    - name: Restart Grafana for a new certificate or password
+    # it reads these only at its start (the admin password only when its database is new)
+    - name: Restart Grafana for a new certificate or data source
+      tags: [judge_metrics]
       ansible.builtin.command:
         cmd: docker compose --project-name {{ monitoring_project_name }} restart grafana
         chdir: "{{ monitoring_directory }}"
-      when: monitoring_grafana_files.changed and not monitoring_up.changed
+      when: >-
+        (monitoring_grafana_files | default({}) is changed or monitoring_grafana_provisioning is changed)
+        and monitoring_up | default({}) is not changed
 
     - name: Flush the handlers
       tags: [judge_metrics]

@@ -24,6 +24,10 @@ except ImportError:      # a stand-in with bcrypt's interface: "$2b$" + sha256 o
     sys.modules["bcrypt"] = bcrypt
 
 
+# the contestant image's scripts import what they share from their own folder
+sys.path.insert(0, str(IMAGE_RECORD.parent))
+
+
 def load(path, name):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(name, loader)
@@ -180,6 +184,23 @@ class ApiTests(unittest.TestCase):
         bad = rec.Server(self.base, 5, "team02", "wrong")
         self.assertFalse(rec.send(bad, "/v1/logins", "login team02", {"event": "login"}, [1, 1], False))
         self.assertEqual([r["kind"] for r in self.records()], ["boot", "login"])
+
+    @unittest.skipUnless(IMAGE_RECORD.exists(), "the contestant image's repository is not next to this one")
+    def test_image_heartbeat_carries_the_team_and_its_backup_state(self):
+        """from systemd 255's session list on the PC to the alert's metric here (never arrived until 2026-12-22)"""
+        rec = load(IMAGE_RECORD, "acpc_record_heartbeat")
+        listing = json.dumps([{"session": "c2", "uid": 2001, "user": "team01", "seat": "seat0", "tty": "tty7",
+                               "state": "active", "idle": False, "since": None}])
+        rec.team_sessions.__globals__["subprocess"] = types.SimpleNamespace(
+            run=lambda *a, **k: types.SimpleNamespace(stdout=listing), SubprocessError=subprocess.SubprocessError)
+        rec.read = lambda path, default="": '{"restore_failed": true}' if path.endswith("state.json") else default
+        rec.facts = lambda: dict(self.FACTS)
+        team = rec.team_now()
+        self.assertEqual(team, "team01")
+        srv = rec.Server(self.base, 5, rec.PC_KEY_ID, PC_KEY)
+        self.assertIsNotNone(rec.send(srv, "/v1/heartbeats", "heartbeat", {"team": team, "health": rec.health(team)}, [], False))
+        record = self.records()[-1]
+        self.assertEqual((record["team"], record["health"]["backup"]), ("team01", "restore_failed"))
 
 
 class TeamListTests(ApiTests):
@@ -349,7 +370,7 @@ class PrintTests(unittest.TestCase):
         self.assertIn(b"Room 2 / Seat 14", page)          # the seat from the team list when DOMjudge has none
         code, pdf, hdr = self.req("GET", f"/print/{out['id']}.pdf", user=api.STAFF_USER, secret=STAFF_PW)
         self.assertEqual((code, hdr["Content-Type"]), (200, "application/pdf"))
-        self.assertIn(b"(Team One \\(team01\\), seat Room 2 / Seat 14: a.cpp)", pdf)
+        self.assertIn(b"(seat Room 2 / Seat 14  team01 \\(Team One\\): a.cpp)", pdf)
         code, _, _ = self.req("POST", f"/print/{out['id']}/done", b"", user=api.STAFF_USER, secret=STAFF_PW)
         self.assertIn(code, (200, 303))
         page = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)[1]

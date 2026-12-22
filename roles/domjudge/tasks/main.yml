@@ -111,7 +111,6 @@
     owner: root
     group: root
     mode: '0600'
-  register: domjudge_compose_file
 
 - name: Install the version reporting script
   ansible.builtin.copy:
