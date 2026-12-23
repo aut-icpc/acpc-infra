@@ -42,6 +42,10 @@ The workstation backup and timed restore are documented in [DOMjudge operations]
   Assign a dashboard watcher with a second machine checking both the judge and the control VM.
   Decide on a local alert channel that survives loss of internet. Check PHP-FPM saturation under load.
 
+- [ ] Apply the fixes of December 23 to acm5: `playbooks/control.yml` (backup, api) and `playbooks/monitoring.yml`.
+  They are in the repository but not deployed. The contest PCs work without them. They keep one damaged file or
+  team filesystem from stopping every report or every backup, and add the alert for a stopped backup server.
+
 ## This week · end-to-end and load rehearsals
 
 Use disposable data. Keep credentials, sources and database dumps outside Git.

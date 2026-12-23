@@ -62,7 +62,10 @@ and require a later timestamp. The heartbeat also picks up changes within about 
    again after any later one.
 2. Reload the backup server, rechecking the version before any purge. Publish the signed list,
    restart the API and check health. An identical version keeps backups.
+   A team filesystem that cannot be mounted is named and skipped: its image may be that team's only server
+   copy, so it is not made again by itself. The other teams' backups go on.
 3. Push through the control VM. Verify all desk, team, image and roster columns with `sudo acpc-pcs`.
+   Give `expected_image` on every run: without it `acpc-pcs` cannot tell PCs on another image, and says so.
 
 The services do not share a transaction. A failed account import can leave updated teams in
 DOMjudge. A failure after the purge can leave rest-server stopped or PCs on the previous list.
@@ -121,7 +124,9 @@ without network. If two PCs share the six digits, neither gets the desk: use the
 a PC with exactly one Ethernet adapter.
 
 The local staff command updates `/var/lib/acpc-api/locations.json` atomically and refuses
-duplicate desks. Keep a private copy with the setup records. The API stamps new records with
+duplicate desks. Keep a private copy with the setup records. A copy put back by hand must be valid JSON and
+readable by the API's user: with a map it cannot use, the API keeps recording without desks and
+`acpc-pcs` says why. The API stamps new records with
 the desk known then. The live table always uses the current mapping. A team's roster location
 is separate. Reassigning hardware never changes passwords, print destinations or backups.
 
@@ -197,8 +202,15 @@ anything: **a person prints by hand** from a PC on the network that the printer 
 * **Staff:** `sudo acpc-pcs` lists the PCs: address, when last heard (heartbeats every 5 minutes), time
   since boot, the team at it and its seat, the clock, the disk copy, image and team list versions; with
   warnings for a PC on another image or list than expected, silent for 12 minutes, with its clock
-  unsynchronised or its copy incomplete, a team on two PCs, two PCs with one address. `--ips` gives only
+  unsynchronised or its copy incomplete, a team on two PCs, two PCs with one address, a PC started from the
+  staff menu (it skipped the start-up checks: restart it before a team uses it). `--ips` gives only
   the addresses, `--since 2h` only recent ones, `--log 50` the last boot and login records.
+* **Backup states** in those warnings: `restore_failed` (the team's earlier work could not be read, new work is
+  only on this PC: keep it on and see the image's design.md, "Recovery after an error"), `backup_failed`
+  (new work is saved nowhere), `restore_degraded` (only one of the two copies can be used), `stale` (no
+  backup run for 6 minutes), `pending` (not on the server yet). Images from December 24 on also report
+  `restore_failed`, `backup_failed` and `pending` after the team has logged out. **Look here before a team
+  leaves a PC for another one and before a PC is switched off or cleaned.**
 * **Tests:** `tests/test_acpc_api.py` runs the server in-process (plain HTTP) and the image's
   `acpc-record` against it, when the image's repository is next to this one (`ACPC_IMAGE_DIR`).
 

@@ -19,8 +19,9 @@ the internet (no update checks, news or plugin catalogue).
 
 **Alert rules** (`roles/monitoring/files/rules.yml`): a target down; judging stalled (queued, nothing judging);
 the judge queue long (> 12, warning) or breaching (> 30, critical: [capacity.md](capacity.md), the runbook R9);
-a disk under 10% free; memory under 10%; a clock unsynchronised or off by > 0.5 s; a failed systemd unit; a
-team's backup filesystem over 90%; contest PCs silent > 12 minutes or with unsynchronised clocks; a print job
+a disk under 10% free; memory under 10%; a clock unsynchronised or off by > 0.5 s; a failed systemd unit;
+rest-server, acpc-api or the backup mounts not running for a minute (critical; also when stopped or restarting,
+which is not "failed"); a team's backup filesystem over 90%; contest PCs silent > 12 minutes or with unsynchronised clocks; a print job
 waiting > 10 minutes; a certificate expiring within 30 days. They show in Grafana's dashboard ("Firing alerts")
 and Prometheus's `/alerts`. **Where alerts are sent is not decided** (see the operations checklist): today someone has to look
 at the dashboard (a screen in the staff room).
@@ -93,7 +94,8 @@ The demo replay backdates submissions, so use its client timestamps for that tes
 the latest completed dump directory, not a proof of restore. Alert at 25 minutes plus two minutes
 of persistence. Verify the newest controller copy separately.
 
-PCs add available RAM, swap used, free data space, failed units and active-team backup state.
+PCs add available RAM, swap used, free data space, failed units and the backup state of the team at the PC, or,
+with nobody logged in, of work that may still be only there ([control.md](control.md), "Backup states").
 `sudo acpc-pcs --json` shows individual measurements. The dashboard aggregates failures,
 unsent changes and low disk space. Check the affected desk in `sudo acpc-pcs`. A stale timer or
 failed restore needs attention even if a repository has room. A quiet team with no edits does
