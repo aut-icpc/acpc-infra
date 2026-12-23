@@ -293,7 +293,7 @@ def metrics(store, prints, silent_after=720):
            f"acpc_pcs_unsynced {sum(1 for r in heard if not (r.get('clock') or {}).get('synced'))}"]
     health = [r.get("health", {}) for r in heard]
     out += [
-        f'acpc_pcs_backup_errors {sum(h.get("backup") in ("restore_failed", "restore_degraded", "backup_failed", "stale", "unknown") for h in health)}',
+        f'acpc_pcs_backup_errors {sum(h.get("backup") in ("restore_failed", "restore_degraded", "backup_failed", "local_failed", "stale", "unknown") for h in health)}',
         f'acpc_pcs_backup_pending {sum(h.get("backup") == "pending" for h in health)}',
         f'acpc_pcs_data_low {sum(h.get("data_free_mb", 999) < 128 for h in health)}',
         f'acpc_pcs_units_failed {sum(bool(h.get("failed_units")) for h in health)}',
