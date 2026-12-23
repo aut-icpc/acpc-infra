@@ -78,7 +78,12 @@ cmd_load() {
 	else
 		echo "team list $v again: passwords rewritten, backups kept"
 		cut -f1 "$dir/server-tokens.tsv" | while read -r t; do
-			if [ -f "$IMG/$t.xfs" ]; then mount_one "$t"; else fresh "$t"; fi
+			if [ -f "$IMG/$t.xfs" ]; then
+				# as in "mount" below: one damaged filesystem must not keep the server away from every team
+				mount_one "$t" || echo "$t: its filesystem cannot be mounted" >&2
+			else
+				fresh "$t"
+			fi
 		done
 	fi
 	mv "$HT.new" "$HT"

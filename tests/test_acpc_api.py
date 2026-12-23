@@ -167,6 +167,29 @@ class ApiTests(unittest.TestCase):
         self.post("/v1/boots", dict(self.FACTS, machine="cccccc000001"), idem="other-pc-2")
         self.assertEqual(self.records()[-1]["desk"], "R01-D05")
 
+    def test_damaged_files_do_not_stop_reports(self):
+        desks = Path(self.dir) / "locations.json"
+        for i, bad in enumerate(('{"123456": "R01-D01",}', '["R01-D01"]')):
+            desks.write_text(bad)
+            self.assertEqual(self.post("/v1/heartbeats", self.FACTS, idem=f"bad-desk-map-{i}")[0], 201)
+        with open(self.store.path, "ab") as f:
+            f.write(b'\xff\xfe\n[1, 2]\n"x"\n{"half": \n')
+        self.assertEqual(api.Store(self.store.path).n, 2)
+        out = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path], text=True,
+                             capture_output=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("no desks shown", out.stdout)
+        bad = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path, "--assign", "123456",
+                              "R01-D01"], text=True, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertEqual(desks.read_text(), '["R01-D01"]')      # kept for staff to repair
+
+    def test_debug_mode_is_reported(self):
+        self.post("/v1/boots", dict(self.FACTS, mode="debug"))
+        out = subprocess.run([sys.executable, str(FILES / "acpc-pcs"), "--records", self.store.path], text=True,
+                             capture_output=True, check=True).stdout
+        self.assertIn("started from the staff menu (debug)", out)
+
     def test_team_at_another_desk(self):
         pcs = load(FILES / "acpc-pcs", "pc_inventory")
         self.assertTrue(pcs.wrong_seat("R01-D01", "R02-D04"))

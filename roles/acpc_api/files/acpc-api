@@ -57,11 +57,13 @@ class Store:
         self.macs = set()        # every PC that ever reported
         cutoff = time.time() - IDEM_KEEP
         try:
-            with open(path) as f:
+            with open(path, errors="replace") as f:
                 for line in f:
                     try:
                         r = json.loads(line)
                     except ValueError:
+                        continue
+                    if not isinstance(r, dict):
                         continue
                     self.n += 1
                     self.macs.add(r.get("machine", ""))
@@ -91,6 +93,10 @@ class Store:
                 alone = sum(m.endswith(code) for m in self.macs) == 1
                 rec["desk"] = desks.get(rec["machine"]) or (desks.get(code, "") if alone else "")
             except FileNotFoundError:
+                rec["desk"] = ""
+            except (OSError, ValueError, AttributeError) as e:
+                # a map restored by hand (wrong mode, a typo): the report matters more than its desk
+                print(f"acpc-api: cannot use locations.json, no desks: {e}", flush=True)
                 rec["desk"] = ""
             with open(self.path, "a") as f:
                 f.write(json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n")

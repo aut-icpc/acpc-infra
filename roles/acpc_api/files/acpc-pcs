@@ -45,12 +45,14 @@ def duration(s):
 
 def load(path):
     out = []
-    with open(path) as f:
+    with open(path, errors="replace") as f:
         for line in f:
             try:
-                out.append(json.loads(line))
+                r = json.loads(line)
             except ValueError:
-                pass
+                continue
+            if isinstance(r, dict) and "machine" in r:
+                out.append(r)
     return out
 
 
@@ -63,7 +65,7 @@ def pcs(records):
         p["peer"] = r["peer"]
         p["seen_t"] = r["t"]
         p["reported"] = [a.split("/")[0] for a in r.get("addresses", [])]
-        for k in ("version", "teams_version", "clock", "cache", "clone", "pcdata", "health"):
+        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health"):
             if k in r:
                 p[k] = r[k]
         if r["kind"] == "boot":
@@ -251,7 +253,13 @@ def main():
     except (OSError, ValueError):
         expected = {}
     rows = pcs(records)
-    mapping = locations(path)
+    try:
+        mapping = locations(path)
+        if not isinstance(mapping, dict):
+            raise ValueError("not a map of PCs to desks")
+    except (OSError, ValueError) as e:       # only shown here: --assign must never replace a damaged map
+        print(f"warning: no desks shown, {path} cannot be used: {e}")
+        mapping = {}
     machines = {row["machine"] for row in rows}
     placed = desks(mapping, machines)[0]
     for row in rows:
@@ -276,6 +284,9 @@ def main():
         print(f"{p['machine']:12}  {p['desk'] or '-':16}  {p['peer'] + mark:16}  {ago(p['seen_t']):>5}  {ago(p['boot_t']):>6}  {team:22}  "
               f"{p['location'] or '-':12}  {clock:5}  {cache:8}  {p.get('version', '?')} / {p.get('teams_version', '?')}")
     print(f"{len(rows)} PCs, {sum(1 for p in rows if p['team'])} with a team logged in")
+    if not expected.get("image"):
+        print("note: no expected image is set, so PCs on another image are not reported "
+              "(contest-day.yml -e expected_image=VERSION)")
     now = time.time()
     for p in rows:
         m = p["machine"]
@@ -296,6 +307,9 @@ def main():
             print(f"warning: {m} ({p['peer']}): its clock is not synchronised (NTP)")
         if p.get("clone") and p["clone"] != "complete":
             print(f"warning: {m} ({p['peer']}): the disk copy is {p['clone']}: the stick must stay in")
+        if p.get("mode") and p["mode"] != "release":
+            print(f"warning: {m} ({p['peer']}) was started from the staff menu ({p['mode']}): the start-up checks were "
+                  "skipped, restart it before a team uses it")
         if p.get("pcdata") is False:
             print(f"warning: {m} ({p['peer']}): no data area (no disk cache): no team list across boots, no local backups")
     for p in rows:
