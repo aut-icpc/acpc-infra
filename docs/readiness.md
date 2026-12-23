@@ -42,9 +42,9 @@ The workstation backup and timed restore are documented in [DOMjudge operations]
   Assign a dashboard watcher with a second machine checking both the judge and the control VM.
   Decide on a local alert channel that survives loss of internet. Check PHP-FPM saturation under load.
 
-- [ ] Apply the fixes of December 23 to acm5: `playbooks/control.yml` (backup, api) and `playbooks/monitoring.yml`.
-  They are in the repository but not deployed. The contest PCs work without them. They keep one damaged file or
-  team filesystem from stopping every report or every backup, and add the alert for a stopped backup server.
+- [x] Apply the fixes of December 23 to acm5: `playbooks/control.yml` (backup, api) and `playbooks/monitoring.yml`.
+  Deployed December 23, 2026. They keep one damaged file or team filesystem from stopping every report or every
+  backup, and add the alert for a stopped backup server.
 
 ## This week · end-to-end and load rehearsals
 
@@ -117,3 +117,19 @@ A second front end cannot recover a missing database. Both VMs also share the st
 - [ ] Later on campus, separate Grafana and the print page from the contestant API behind a staff
   VPN compatible with Xray clients. Confirm the printer PC's OS and client support first. Test
   staff access, revocation and isolation. Until then, restrict access and trust the CA on staff PCs.
+
+## To fix (December 23 static audit)
+
+- [ ] **`acpc-backup-admin` busy unmount (`roles/backup_server/files/acpc-backup-admin`):** `umount_one` ignores
+  unmount failures before unlinking the backing XFS image and `mount_one` accepts an existing mount at that path, so
+  a busy unmount during a roster change can leave backups writing to an unlinked image. Fail loudly if unmount fails.
+- [ ] **Single-host alerting on acm5 (`docs/monitoring.md`):** Prometheus and Grafana run on acm5 alongside backups
+  and printing, so an acm5 outage takes down alerting too; maintain an independent staff-network watcher/check.
+- [ ] **Silent PCs age out of dashboard counts (`roles/acpc_api/files/acpc-api`):** PC metrics are derived from ~1 h
+  of idempotency records, so a dead PC drops out of the count while other PCs keep reporting (and never-seen PCs are
+  absent).
+- [ ] **Verify published signed roster after reload (`playbooks/contest-day.yml`):** confirm `GET /v1/teamlist`
+  returns the exact published signed bundle (not only HTTP 200 on `/v1/health`) before pushing to PCs.
+- [ ] **Persist print-done state before updating memory (`roles/acpc_api/files/acpc-api`,
+  `roles/monitoring/files/rules.yml`):** write `PrintStore.done` to disk before mutating in-memory state so a write
+  failure cannot hide a pending print job until restart, and alert on print persistence errors.
