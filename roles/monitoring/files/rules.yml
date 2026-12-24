@@ -244,7 +244,7 @@ groups:
 
       - alert: ContestPCDataLow
         expr: acpc_pc_data_free_mb < 128
-        for: 1m
+        for: 45s
         labels:
           severity: warning
           problem: "PC local data < 128 MiB free"
@@ -254,7 +254,7 @@ groups:
 
       - alert: ContestPCMemoryLow
         expr: acpc_pc_available_mb < 200
-        for: 2m
+        for: 90s
         labels:
           severity: warning
           problem: "PC RAM < 200 MiB available"
@@ -264,7 +264,7 @@ groups:
 
       - alert: ContestPCClockUnsynced
         expr: acpc_pc_clock_synced == 0 or abs(acpc_pc_clock_offset_seconds) > 2
-        for: 2m
+        for: 90s
         labels:
           severity: warning
           problem: "PC clock unsynchronised"
@@ -274,7 +274,7 @@ groups:
 
       - alert: ContestPCVersionMismatch
         expr: acpc_pc_version_mismatch == 1
-        for: 2m
+        for: 45s
         labels:
           severity: warning
           problem: "PC wrong {{ $labels.kind }} version"
@@ -295,7 +295,7 @@ groups:
 
       - alert: ContestPCCacheIncomplete
         expr: acpc_pc_cache_incomplete == 1
-        for: 2m
+        for: 90s
         labels:
           severity: warning
           problem: "PC disk cache incomplete ({{ $labels.clone }})"
@@ -305,7 +305,7 @@ groups:
 
       - alert: ContestPCWrongSeat
         expr: acpc_pc_wrong_seat == 1
-        for: 1m
+        for: 45s
         labels:
           severity: warning
           problem: "Team logged in at wrong desk"
@@ -315,7 +315,7 @@ groups:
 
       - alert: ContestTeamDuplicateLogin
         expr: acpc_team_duplicate_login > 1
-        for: 1m
+        for: 45s
         labels:
           severity: warning
           problem: "Team logged in on multiple PCs"
