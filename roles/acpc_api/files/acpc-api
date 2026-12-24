@@ -50,6 +50,7 @@ PC_ACTIVE_WINDOW = 12 * 3600 # keep unmapped PCs visible for 12 h; mapped desks 
 EXPECTED_FILE = "/etc/acpc-api/expected.json"
 MAC_RE = re.compile(r"[0-9a-f]{12}")
 UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9@._:-]{1,80}$")
+DESK_GRID_RE = re.compile(r"^R0*(\d+)-(?:[A-Za-z]*)0*(\d+)$", re.IGNORECASE)
 STR_FIELDS = ("version", "teams_version", "boot_id", "hostname", "interface", "cache", "clone", "mode", "update")
 
 
@@ -438,6 +439,7 @@ def metrics(store, prints, silent_after=DEFAULT_SILENT_AFTER, expected_path=None
     pc_clock_sync, pc_clock_off, pc_ram, pc_swap, pc_disk = [], [], [], [], []
     pc_failed_n, pc_failed_u, pc_backup = [], [], []
     pc_mode, pc_cache, pc_ver, pc_seat = [], [], [], []
+    site_entries = []
     team_pcs = {}
 
     for p, last_t, thresh, online in tracked:
@@ -469,16 +471,25 @@ def metrics(store, prints, silent_after=DEFAULT_SILENT_AFTER, expected_path=None
         if p.get("boot_t"):
             pc_boot.append(f"acpc_pc_boot_timestamp_seconds{prom_labels(base[:4])} {round(p['boot_t'], 3)}")
 
+        grid = DESK_GRID_RE.fullmatch(desk) if desk != "unmapped" else None
         if not online:
+            if grid:
+                cell = f"OFFLINE · {team}" if team != "none" else "OFFLINE"
+                site_entries.append((int(grid[1]), int(grid[2]), desk, code, mac, ip, team, cell, 0))
             continue
 
         if p.get("team"):
             team_pcs.setdefault(p["team"], []).append(desk if desk != "unmapped" else code)
         c = p.get("clock") or {}
+        clock_bad = False
         if c:
             pc_clock_sync.append(f"acpc_pc_clock_synced{prom_labels(short)} {1 if c.get('synced') else 0}")
+            if not c.get("synced"):
+                clock_bad = True
             if isinstance(c.get("offset"), (int, float)) and not isinstance(c.get("offset"), bool):
                 pc_clock_off.append(f"acpc_pc_clock_offset_seconds{prom_labels(short)} {c['offset']}")
+                if abs(c["offset"]) > 2:
+                    clock_bad = True
         if "available_mb" in h:
             pc_ram.append(f"acpc_pc_available_mb{prom_labels(short)} {h['available_mb']}")
         if "swap_used_mb" in h:
@@ -494,28 +505,80 @@ def metrics(store, prints, silent_after=DEFAULT_SILENT_AFTER, expected_path=None
             pc_failed_u.append(f"acpc_pc_failed_unit{prom_labels(short + [('unit', 'unknown (check acpc-pcs)')])} 1")
         if h.get("backup"):
             pc_backup.append(f"acpc_pc_backup_status{prom_labels(base + [('status', h['backup'])])} 1")
-        if p.get("mode") and p["mode"] != "release":
+        non_release = bool(p.get("mode") and p["mode"] != "release")
+        if non_release:
             pc_mode.append(f"acpc_pc_mode_non_release{prom_labels(short + [('mode', p['mode'])])} 1")
-        if (p.get("clone") and p["clone"] != "complete") or (p.get("pcdata") is False):
+        cache_bad = bool((p.get("clone") and p["clone"] != "complete") or (p.get("pcdata") is False))
+        if cache_bad:
             state = p.get("clone") or "no_pcdata"
             pc_cache.append(f"acpc_pc_cache_incomplete{prom_labels(short + [('clone', state)])} 1")
+        ver_bad = False
         if expected.get("image") and p.get("version") != expected["image"]:
+            ver_bad = True
             pc_ver.append(f"acpc_pc_version_mismatch{prom_labels(short + [('kind', 'image'), ('actual', p.get('version') or '?'), ('expected', expected['image'])])} 1")
         if expected.get("teams") and p.get("teams_version") != expected["teams"]:
+            ver_bad = True
             pc_ver.append(f"acpc_pc_version_mismatch{prom_labels(short + [('kind', 'teams'), ('actual', p.get('teams_version') or '?'), ('expected', expected['teams'])])} 1")
-        if p.get("team") and wrong_seat(placed.get(mac, ""), p.get("location", "")):
+        seat_bad = bool(p.get("team") and wrong_seat(placed.get(mac, ""), p.get("location", "")))
+        if seat_bad:
             pc_seat.append(f"acpc_pc_wrong_seat{prom_labels(base)} 1")
+
+        if grid:
+            crit_units = [u for u in failed_names if u != "acpc-backup-sync.service"]
+            if not failed_names and failed_count > 0:
+                crit_units = [f"{failed_count} svc"]
+            bstat = h.get("backup")
+            if crit_units:
+                cell, val = f"CRIT · {crit_units[0]}", 1
+            elif bstat in ("restore_failed", "backup_failed", "restore_degraded", "stale", "unknown"):
+                cell, val = f"CRIT · {bstat}", 1
+            elif bstat == "pending":
+                cell, val = "WARN · pending", 2
+            elif clock_bad:
+                cell, val = "WARN · clock", 2
+            elif h.get("data_free_mb", 999) < 128:
+                cell, val = "WARN · disk", 2
+            elif h.get("available_mb", 9999) < 200:
+                cell, val = "WARN · ram", 2
+            elif non_release:
+                cell, val = f"WARN · {p['mode']}", 2
+            elif cache_bad:
+                cell, val = "WARN · cache", 2
+            elif ver_bad:
+                cell, val = "WARN · version", 2
+            elif seat_bad:
+                cell, val = "WARN · seat", 2
+            elif failed_names:
+                cell, val = f"WARN · {failed_names[0]}", 2
+            elif team != "none":
+                cell, val = f"TEAM · {team}", 5
+            else:
+                cell, val = "OK", 4
+            site_entries.append((int(grid[1]), int(grid[2]), desk, code, mac, ip, team, cell, val))
 
     dup_lines = []
     for t, where in sorted(team_pcs.items()):
         if len(where) > 1:
             dup_lines.append(f"acpc_team_duplicate_login{prom_labels([('team', t), ('pcs', ', '.join(sorted(where)))])} {len(where)}")
 
-    wait_lines = [f"acpc_pc_waiting{prom_labels([('code', k.upper()), ('desk', d)])} 1"
-                  for k, d in sorted(waiting.items(), key=lambda i: (i[1], i[0]))]
+    wait_lines = []
+    for k, d in sorted(waiting.items(), key=lambda i: (i[1], i[0])):
+        wait_lines.append(f"acpc_pc_waiting{prom_labels([('code', k.upper()), ('desk', d)])} 1")
+        grid = DESK_GRID_RE.fullmatch(d)
+        if grid:
+            site_entries.append((int(grid[1]), int(grid[2]), d, k.upper(), "", "", "none", "WAITING", 3))
+
+    site_lines = []
+    for row_n, col_n, desk, code, mac, ip, team, cell, val in sorted(site_entries):
+        labels = [
+            ("row", f"R{row_n:02d}"), ("col", f"C{col_n:02d}"), ("desk", desk),
+            ("code", code), ("machine", mac), ("ip", ip), ("team", team), ("cell", cell),
+        ]
+        site_lines.append(f"acpc_pc_site_status{prom_labels(labels)} {val}")
 
     for metric, help_text, lines in (
         ("acpc_pc_online", "1 if this contest PC reported within its heartbeat threshold, 0 if silent.", pc_online),
+        ("acpc_pc_site_status", "Top-down site map state per Rx-y desk (0=offline, 1=crit, 2=warn, 3=waiting, 4=ok, 5=team).", site_lines),
         ("acpc_pc_last_seen_seconds", "Unix timestamp of this contest PC's last boot or heartbeat.", pc_seen),
         ("acpc_pc_silent_threshold_seconds", "Silence threshold in seconds for this contest PC.", pc_thresh),
         ("acpc_pc_info", "Metadata labels for each tracked contest PC.", pc_info),

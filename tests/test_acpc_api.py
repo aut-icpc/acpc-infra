@@ -563,3 +563,7 @@ class MetricsTests(PrintTests):
         text_later = api.metrics(store, None, expected_path=str(exp))
         self.assertIn('acpc_pc_online{desk="R01-D01"', text_later)
         self.assertIn('acpc_pcs{state="silent"} 1', text_later)
+        # Top-down site map metric (Rx-y -> row=Rxx, col=Cyy)
+        self.assertIn('acpc_pc_site_status{row="R01",col="C01",desk="R01-D01",code="111111",machine="aaaaaa111111",ip="198.18.1.11",team="team01",cell="OFFLINE · team01"} 0', text_later)
+        self.assertIn('acpc_pc_site_status{row="R01",col="C02",desk="R01-D02",code="222222",machine="bbbbbb222222",ip="198.18.1.12",team="team02",cell="CRIT · container-devdocs.service"} 1', text_later)
+        self.assertIn('acpc_pc_site_status{row="R01",col="C03",desk="R01-D03",code="333333",machine="",ip="",team="none",cell="WAITING"} 3', text_later)

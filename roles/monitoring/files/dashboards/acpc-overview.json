@@ -11,7 +11,7 @@
   "to": "now"
  },
  "schemaVersion": 39,
- "version": 3,
+ "version": 4,
  "editable": false,
  "panels": [
   {
@@ -627,6 +627,146 @@
    "panels": []
   },
   {
+   "id": 209,
+   "title": "Site floor map (top-down: Row × Col)",
+   "description": "Rx-y layout: Row = x, Col = y. Green = OK/Team, Yellow = Warning, Red = Offline/Critical, Blue = Waiting.",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 24,
+    "h": 11
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_pc_site_status",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "center",
+      "cellOptions": {
+       "type": "color-background",
+       "mode": "basic"
+      }
+     },
+     "mappings": [
+      {
+       "type": "regex",
+       "options": {
+        "pattern": "^OFFLINE.*",
+        "result": {
+         "color": "red"
+        }
+       }
+      },
+      {
+       "type": "regex",
+       "options": {
+        "pattern": "^CRIT.*",
+        "result": {
+         "color": "dark-red"
+        }
+       }
+      },
+      {
+       "type": "regex",
+       "options": {
+        "pattern": "^WARN.*",
+        "result": {
+         "color": "semi-dark-orange"
+        }
+       }
+      },
+      {
+       "type": "regex",
+       "options": {
+        "pattern": "^WAITING.*",
+        "result": {
+         "color": "blue"
+        }
+       }
+      },
+      {
+       "type": "regex",
+       "options": {
+        "pattern": "^TEAM.*",
+        "result": {
+         "color": "green"
+        }
+       }
+      },
+      {
+       "type": "regex",
+       "options": {
+        "pattern": "^OK$",
+        "result": {
+         "color": "semi-dark-green"
+        }
+       }
+      }
+     ]
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byRegexp",
+       "options": "^row"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 76
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "auto"
+        }
+       },
+       {
+        "id": "custom.align",
+        "value": "center"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "sortBy": [
+     {
+      "displayName": "row\\col",
+      "desc": false
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "groupingToMatrix",
+     "options": {
+      "columnField": "col",
+      "rowField": "row",
+      "valueField": "cell",
+      "emptyValue": "empty"
+     }
+    }
+   ]
+  },
+  {
    "id": 210,
    "title": "PCs needing attention (offline or unhealthy)",
    "type": "table",
@@ -636,7 +776,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 13,
+    "y": 24,
     "w": 24,
     "h": 6
    },
@@ -763,7 +903,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 19,
+    "y": 30,
     "w": 24,
     "h": 9
    },
@@ -1054,7 +1194,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 28,
+    "y": 39,
     "w": 8,
     "h": 6
    },
@@ -1111,7 +1251,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 28,
+    "y": 39,
     "w": 8,
     "h": 6
    },
@@ -1167,7 +1307,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 28,
+    "y": 39,
     "w": 8,
     "h": 6
    },
@@ -1220,7 +1360,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 34,
+    "y": 45,
     "w": 24,
     "h": 1
    },
@@ -1236,7 +1376,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 35,
+    "y": 46,
     "w": 8,
     "h": 7
    },
@@ -1337,7 +1477,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 35,
+    "y": 46,
     "w": 10,
     "h": 7
    },
@@ -1377,7 +1517,7 @@
    },
    "gridPos": {
     "x": 18,
-    "y": 35,
+    "y": 46,
     "w": 6,
     "h": 3
    },
@@ -1410,7 +1550,7 @@
    },
    "gridPos": {
     "x": 18,
-    "y": 38,
+    "y": 49,
     "w": 6,
     "h": 4
    },
@@ -1463,7 +1603,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 42,
+    "y": 53,
     "w": 12,
     "h": 6
    },
@@ -1496,7 +1636,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 42,
+    "y": 53,
     "w": 12,
     "h": 6
    },
@@ -1526,7 +1666,7 @@
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 48,
+    "y": 59,
     "w": 24,
     "h": 1
    },
@@ -1542,7 +1682,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 49,
+    "y": 60,
     "w": 12,
     "h": 6
    },
@@ -1640,7 +1780,7 @@
    },
    "gridPos": {
     "x": 12,
-    "y": 49,
+    "y": 60,
     "w": 12,
     "h": 6
    },
@@ -1698,7 +1838,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 55,
+    "y": 66,
     "w": 8,
     "h": 7
    },
@@ -1731,7 +1871,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 55,
+    "y": 66,
     "w": 8,
     "h": 7
    },
@@ -1764,7 +1904,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 55,
+    "y": 66,
     "w": 8,
     "h": 7
    },
@@ -1797,7 +1937,7 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 62,
+    "y": 73,
     "w": 8,
     "h": 6
    },
@@ -1830,7 +1970,7 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 62,
+    "y": 73,
     "w": 8,
     "h": 6
    },
@@ -1863,7 +2003,7 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 62,
+    "y": 73,
     "w": 8,
     "h": 6
    },

@@ -8,7 +8,7 @@ in [capacity.md](capacity.md). See the [operations checklist](readiness.md) for 
 | --- | --- | --- |
 | CPU, memory, disks, network, clock, failed systemd units of **every VM** | vm.acm1-5 | Ubuntu's `prometheus-node-exporter` on `<vm>:9100` (role `node_exporter`) |
 | **DOMjudge**: queued and judging submissions, teams logged in, submissions | vm.acm1 | DOMjudge's own `/api/v4/metrics/prometheus` over HTTPS, read-only API account `metrics` (role `domjudge` makes it) |
-| **The contest PCs** (per-PC online/offline, desk, code, IP, team, seat, RAM/disk, failed service names, backup state, clock, image/roster version, waiting desks) and **the print queue** | vm.acm5 | acpc-api's `/metrics` (answers only requests from vm.acm5 itself) |
+| **The contest PCs** (top-down site floor map by `Rx-y` row × col, per-PC online/offline, desk, code, IP, team, seat, RAM/disk, failed service names, backup state, clock, image/roster version, waiting desks) and **the print queue** | vm.acm5 | acpc-api's `/metrics` (answers only requests from vm.acm5 itself) |
 | Each team's **backup filesystem** use and mount status, **certificate expiry** (judge, vm.acm5) | vm.acm5 | `acpc-monitor-textfile` every minute into node_exporter's textfile directory |
 | Collection, 30 days of history, alert rules | vm.acm5 | Prometheus 3.16 in Docker, on `127.0.0.1:9090` only |
 | Dashboard and the alerts' state | vm.acm5 | Grafana 13 in Docker, `https://<acm5>:3000` (vm.acm5's certificate), login `admin` |
