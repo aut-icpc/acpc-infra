@@ -256,14 +256,21 @@ def pdf_escape(text):
 
 
 def make_pdf(text, header):
-    """(pdf bytes, pages): text in Courier 9 on A4, header(page, pages) in Courier-Bold above each page"""
+    """(pdf bytes, pages): line-numbered text in Courier 9 on A4, header(page, pages) in Courier-Bold above each page"""
     cols, rows, left, top = 96, 72, 36, 794
+    raw_lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    while len(raw_lines) > 1 and raw_lines[-1] == "":
+        raw_lines.pop()
+    num_w = max(3, len(str(len(raw_lines))))
+    body_cols = max(20, cols - num_w - 3)
+    cont_prefix = " " * num_w + " | "
     lines = []
-    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for lineno, line in enumerate(raw_lines, 1):
         line = "".join(c if c >= " " or c == "\t" else "?" for c in line).expandtabs(8)
-        lines += [line[i:i + cols] for i in range(0, len(line), cols)] or [""]
-    while len(lines) > 1 and lines[-1] == "":
-        lines.pop()
+        chunks = [line[i:i + body_cols] for i in range(0, len(line), body_cols)] or [""]
+        for idx, chunk in enumerate(chunks):
+            prefix = f"{lineno:>{num_w}} | " if idx == 0 else cont_prefix
+            lines.append(prefix + chunk)
     pages = [lines[i:i + rows] for i in range(0, len(lines), rows)] or [[""]]
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>", None,
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
@@ -659,6 +666,19 @@ tbody tr:hover { background: #f8faf6; }
   border-radius: .5rem;
   background: #e9ece6;
 }
+.direct-print-frame {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 800px;
+  height: 1000px;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+body.embed-print { background: white; }
+body.embed-print main.shell { width: 100%; max-width: none; margin: 0; padding: 0; }
+body.embed-print .document { border: 0; border-radius: 0; padding: 0; }
 
 @media (max-width: 44rem) {
   .shell { width: calc(100% - 2rem); }
@@ -689,37 +709,57 @@ const statusForm = document.querySelector("#print-status");
 const pdfFrame = document.querySelector("#pdf-frame");
 const queueRoot = document.querySelector("#print-queue");
 
-function markPrinted() {
+let activePrint = false;
+
+function markPrintedForm() {
   if (statusForm && !statusForm.dataset.submitted) {
     statusForm.dataset.submitted = "1";
     statusForm.requestSubmit();
   }
 }
 
+function triggerFramePrint(frame, isPdf, onDone) {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    activePrint = false;
+    onDone();
+  };
+  const win = frame.contentWindow;
+  if (!win) {
+    activePrint = false;
+    return;
+  }
+  win.addEventListener("afterprint", finish, { once: true });
+  const t0 = Date.now();
+  win.focus();
+  win.print();
+  if (isPdf && Date.now() - t0 > 250) {
+    finish();
+  } else {
+    window.addEventListener("focus", () => {
+      if (!finished) activePrint = false;
+    }, { once: true });
+  }
+}
+
 if (printButton) {
   if (pdfFrame) {
-    const triggerPdfPrint = () => {
-      try {
-        const win = pdfFrame.contentWindow;
-        if (win) {
-          win.addEventListener("afterprint", markPrinted, { once: true });
-          win.focus();
-          win.print();
-          return;
-        }
-      } catch (_) {}
-      window.open(pdfFrame.src, "_blank");
+    const run = () => {
+      activePrint = true;
+      triggerFramePrint(pdfFrame, true, markPrintedForm);
     };
-    printButton.addEventListener("click", triggerPdfPrint);
+    printButton.addEventListener("click", run);
     printButton.hidden = false;
     if (printButton.dataset.autoPrint === "1") {
       const url = new URL(window.location.href);
       url.searchParams.delete("print");
       window.history.replaceState(null, "", url);
-      pdfFrame.addEventListener("load", () => setTimeout(triggerPdfPrint, 150), { once: true });
+      pdfFrame.addEventListener("load", () => setTimeout(run, 150), { once: true });
     }
   } else {
-    window.addEventListener("afterprint", markPrinted, { once: true });
+    window.addEventListener("afterprint", markPrintedForm, { once: true });
     printButton.addEventListener("click", () => window.print());
     printButton.hidden = false;
     if (printButton.dataset.autoPrint === "1") {
@@ -732,10 +772,72 @@ if (printButton) {
 }
 
 if (queueRoot) {
+  let directFrame = null;
+
+  queueRoot.addEventListener("click", (event) => {
+    const btn = event.target.closest(".js-print");
+    if (!btn) return;
+    event.preventDefault();
+    if (activePrint) return;
+    activePrint = true;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Loading…";
+
+    if (directFrame) directFrame.remove();
+    directFrame = document.createElement("iframe");
+    directFrame.id = "direct-print-frame";
+    directFrame.className = "direct-print-frame";
+    directFrame.setAttribute("aria-hidden", "true");
+
+    const isPdf = btn.dataset.printKind === "pdf";
+    const statusUrl = btn.dataset.statusUrl;
+    const printUrl = btn.dataset.printUrl;
+
+    const resetBtn = () => {
+      btn.disabled = false;
+      btn.textContent = origText;
+    };
+
+    const onPrinted = async () => {
+      resetBtn();
+      if (statusUrl) {
+        try {
+          await fetch(statusUrl, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/x-www-form-urlencoded",
+              "X-Requested-With": "fetch",
+            },
+            body: "printed=1",
+          });
+          window.location.reload();
+        } catch (_) {}
+      }
+    };
+
+    directFrame.addEventListener("load", () => {
+      const delay = isPdf ? 200 : 50;
+      setTimeout(() => {
+        resetBtn();
+        triggerFramePrint(directFrame, isPdf, onPrinted);
+      }, delay);
+    }, { once: true });
+
+    directFrame.addEventListener("error", () => {
+      activePrint = false;
+      resetBtn();
+    }, { once: true });
+
+    directFrame.src = printUrl;
+    document.body.appendChild(directFrame);
+  });
+
   const filterInput = document.querySelector("#team");
   const initialFilter = filterInput ? filterInput.value : "";
   setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || activePrint) return;
     if (filterInput && (document.activeElement === filterInput || filterInput.value !== initialFilter)) return;
     window.location.reload();
   }, 10000);
@@ -902,6 +1004,9 @@ def print_queue_page(ps, query_str=""):
             tuser = html.escape(j.get("team") or "")
             team_cell = (f'<span class="team-name">{tname}</span><span class="team-user">{tuser}</span>'
                          if tname != tuser else f'<span class="team">{tuser}</span>')
+            has_src = ps.source(jid) is not None and j.get("kind") != "pdf"
+            direct_url = f"/print/{jid}?embed=1" if has_src else f"/print/{jid}.pdf"
+            direct_kind = "text" if has_src else "pdf"
             entries.append(f"""
             <tr>
               <td><a class="filename" href="/print/{jid}{suffix}">{fname}</a></td>
@@ -914,8 +1019,10 @@ def print_queue_page(ps, query_str=""):
               <td>{status_html}</td>
               <td class="action">
                 <div class="row-actions">
-                  <a class="button small{print_class}" href="/print/{jid}{print_suffix}"
-                    aria-label="{print_label} {fname} from {tuser}">{print_label}</a>
+                  <button class="button small{print_class} js-print" type="button"
+                    data-job-id="{jid}" data-print-url="{direct_url}" data-print-kind="{direct_kind}"
+                    data-status-url="/print/{jid}/status{suffix}"
+                    aria-label="{print_label} {fname} from {tuser}">{print_label}</button>
                   <form method="post" action="/print/{jid}/status{suffix}">
                     <input type="hidden" name="printed" value="{0 if printed else 1}">
                     <button class="text-button" type="submit"
@@ -985,6 +1092,7 @@ def print_preview_page(ps, jid, query_str=""):
     fields = parse_qs(query_str, keep_blank_values=True, max_num_fields=12)
     one = lambda k: (fields.get(k, [""])[0] if len(fields.get(k, [])) == 1 else "")
     auto_print = one("print") == "1"
+    embed = one("embed") == "1"
     back_q = _queue_query(
         one("team").strip()[:64],
         one("status").strip() if one("status").strip() in ("pending", "printed") else "all",
@@ -1032,6 +1140,24 @@ def print_preview_page(ps, jid, query_str=""):
     else:
         body_html = f'<iframe id="pdf-frame" class="pdf-viewer" src="/print/{jid}.pdf" title="{html.escape(fname)}"></iframe>'
         btn_label = "Print PDF"
+
+    if embed and src is not None:
+        return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>{html.escape(fname)} · ACPC Print</title>
+  <link rel="stylesheet" href="/print/style.css">
+</head>
+<body class="embed-print">
+  <main class="shell">
+    <article class="document" aria-label="Printable document">
+      {header_dl}
+      {body_html}
+    </article>
+  </main>
+</body>
+</html>"""
 
     return _print_layout(
         f"{fname} · ACPC Print",
@@ -1438,13 +1564,14 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             self.end_headers()
             self.wfile.write(data)
 
-        def print_headers(self, allow_frame=False):
-            csp = (
-                "frame-ancestors 'self'"
-                if allow_frame else
-                "default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; "
-                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-            )
+        def print_headers(self, allow_frame=False, embed_html=False):
+            if embed_html:
+                csp = "default-src 'none'; style-src 'self'; frame-ancestors 'self'; base-uri 'none'"
+            elif allow_frame:
+                csp = "frame-ancestors 'self'"
+            else:
+                csp = ("default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; "
+                       "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
             return [
                 ("X-Content-Type-Options", "nosniff"),
                 ("Referrer-Policy", "same-origin"),
@@ -1490,7 +1617,9 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                     if page is None:
                         return self.raw(404, "text/html; charset=utf-8",
                                         print_error_page("Print job not found.").encode(), self.print_headers())
-                    self.raw(200, "text/html; charset=utf-8", page.encode(), self.print_headers())
+                    is_embed = "embed=1" in query.split("&")
+                    self.raw(200, "text/html; charset=utf-8", page.encode(),
+                             self.print_headers(embed_html=is_embed))
                 return
             m = re.fullmatch(r"/print/(\d+)\.pdf", path)
             if m:
@@ -1542,6 +1671,8 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                     want_done = vals[0] == "1"
                 if not prints.set_done(jid, want_done):
                     return self.err(404, "not_found", "No such job.")
+                if self.headers.get("X-Requested-With") == "fetch":
+                    return self.send(200, {"ok": True, "id": jid, "done": want_done})
                 qfields = parse_qs(query, keep_blank_values=True, max_num_fields=12)
                 one = lambda k: (qfields.get(k, [""])[0] if len(qfields.get(k, [])) == 1 else "")
                 loc = _queue_url(

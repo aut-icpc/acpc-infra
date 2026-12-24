@@ -416,7 +416,8 @@ class PrintTests(unittest.TestCase):
         pdf, pages = api.make_pdf("x\n" * 150 + "(a) \\ b\t" + "y" * 200 + " ف é", lambda n, of: ("Head", f"page {n} of {of}"))
         self.assertEqual(pages, 3)                       # 150 + 3 wrapped lines over 72 a page
         self.assertTrue(pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF"))
-        self.assertIn(b"(\\(a\\) \\\\ b", pdf)            # escaped, the tab expanded
+        self.assertIn(b"(  1 | x)", pdf)                 # line numbers in generated PDF
+        self.assertIn(b"(151 | \\(a\\) \\\\ b", pdf)     # escaped, the tab expanded, with line number
         self.assertIn(b"? \xe9", pdf)                     # outside cp1252: ?; Latin-1 kept
         self.assertIn(b"/Count 3", pdf)
         self.assertIn(b"(page 3 of 3)", pdf)
@@ -448,6 +449,13 @@ class PrintTests(unittest.TestCase):
         page = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)[1]
         self.assertIn(b"To print: 0", page)
         self.assertIn(b"Reprint", page)                   # kept for reprints
+        self.assertIn(f'data-print-url="/print/{out["id"]}?embed=1"'.encode(), page)
+        # Embedded single-page print document allows same-origin framing and has line numbers
+        code, emb, emb_hdr = self.req("GET", f"/print/{out['id']}?embed=1", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertEqual(code, 200)
+        self.assertIn("frame-ancestors 'self'", emb_hdr["Content-Security-Policy"])
+        self.assertIn(b'<span class="line-number" aria-hidden="true">1</span>', emb)
+        self.assertIn(b"int main() {}", emb)
         # Preview page renders line-numbered source, seat, Open PDF link, and auto-print flag
         code, prev, _ = self.req("GET", f"/print/{out['id']}?print=1", user=api.STAFF_USER, secret=STAFF_PW)
         self.assertEqual(code, 200)
