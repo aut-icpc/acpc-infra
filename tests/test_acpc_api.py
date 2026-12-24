@@ -447,7 +447,48 @@ class PrintTests(unittest.TestCase):
         self.assertIn(code, (200, 303))
         page = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)[1]
         self.assertIn(b"To print: 0", page)
-        self.assertIn(b"Open PDF", page)                  # kept for reprints
+        self.assertIn(b"Reprint", page)                   # kept for reprints
+        # Preview page renders line-numbered source, seat, Open PDF link, and auto-print flag
+        code, prev, _ = self.req("GET", f"/print/{out['id']}?print=1", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertEqual(code, 200)
+        self.assertIn(b"int main() {}", prev)
+        self.assertIn(b"Room 2 / Seat 14", prev)
+        self.assertIn(b"Open PDF", prev)
+        self.assertIn(b'data-auto-print="1"', prev)
+        # Toggle back to pending via /status and check assets
+        code, _, _ = self.req("POST", f"/print/{out['id']}/status", b"printed=0", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertIn(code, (200, 303))
+        page = self.req("GET", "/print?status=pending&team=team01", user=api.STAFF_USER, secret=STAFF_PW)[1]
+        self.assertIn(b"To print: 1", page)
+        self.assertIn(b"a.cpp", page)
+        self.assertEqual(self.req("GET", "/print/style.css", user=api.STAFF_USER, secret=STAFF_PW)[0], 200)
+        self.assertEqual(self.req("GET", "/print/print.js", user=api.STAFF_USER, secret=STAFF_PW)[0], 200)
+
+    def test_pdf_upload_preview_and_quota(self):
+        raw_pdf, expected_pages = api.make_pdf("line\n" * 150, lambda n, of: ("Problem A", f"{n}/{of}"))
+        self.assertEqual(expected_pages, 3)
+        body = json.dumps({"file": base64.b64encode(raw_pdf).decode(), "original": "statement.pdf",
+                           "language": "", "team": "team01", "teamname": "Team One", "location": ""}).encode()
+        code, out, _ = self.req("POST", "/v1/print", body, api.PRINT_USER, PRINT_KEY)
+        res = json.loads(out)
+        self.assertEqual((code, res["pages"]), (201, 3))
+        # Stored PDF is returned byte-for-byte unchanged
+        code, served, hdr = self.req("GET", f"/print/{res['id']}.pdf", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertEqual((code, hdr["Content-Type"], served), (200, "application/pdf", raw_pdf))
+        # Queue shows PDF badge and preview embeds the PDF iframe
+        queue = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)[1]
+        self.assertIn(b"statement.pdf", queue)
+        self.assertIn(b">PDF<", queue)
+        prev = self.req("GET", f"/print/{res['id']}?print=1", user=api.STAFF_USER, secret=STAFF_PW)[1]
+        self.assertIn(f'src="/print/{res["id"]}.pdf"'.encode(), prev)
+        self.assertIn(b"Print PDF", prev)
+        # Corrupted PDF and arbitrary binary are rejected cleanly
+        bad_pdf = json.dumps({"file": base64.b64encode(b"%PDF-1.4 broken").decode(), "original": "bad.pdf",
+                              "language": "", "team": "team01", "teamname": "Team One", "location": ""}).encode()
+        self.assertEqual(self.req("POST", "/v1/print", bad_pdf, api.PRINT_USER, PRINT_KEY)[0], 400)
+        bad_bin = json.dumps({"file": base64.b64encode(b"\x89PNG\r\n\x1a\n\x00\x00").decode(), "original": "img.png",
+                              "language": "", "team": "team01", "teamname": "Team One", "location": ""}).encode()
+        self.assertEqual(self.req("POST", "/v1/print", bad_bin, api.PRINT_USER, PRINT_KEY)[0], 400)
 
     def test_only_domjudges_key_prints(self):
         self.assertEqual(self.job("x", user="team01", secret=TOKENS["team01"])[0], 403)

@@ -15,7 +15,7 @@ CA in /opt/acpc-print/ca.crt. Python's standard library only.
 import base64, json, os, ssl, sys, urllib.error, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAX_FILE = 1 << 20
+MAX_FILE = 5 << 20
 
 
 def main(argv):
@@ -28,7 +28,7 @@ def main(argv):
     with open(path, "rb") as f:
         data = f.read(MAX_FILE + 1)
     if len(data) > MAX_FILE:
-        print("Not printed: the file is larger than 1 MB.")
+        print("Not printed: the file is larger than 5 MB.")
         return 1
     body = json.dumps({"file": base64.b64encode(data).decode(), "original": original, "language": language,
                        "team": username, "teamname": teamname, "location": location}).encode()

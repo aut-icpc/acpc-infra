@@ -35,14 +35,16 @@ marked done; done jobs stay for reprints.
 CONFIG is JSON: {"pc_key_hash": "$2y$...", "print_key_hash": ..., "print_staff_hash": ...} (the print hashes
 optional: without them printing answers 503); TEAMS is the loaded team list (name, uid, location, version).
 """
-import argparse, base64, hashlib, html, http.server, json, os, re, ssl, sys, threading, time
+import argparse, base64, hashlib, html, http.server, json, os, re, shutil, ssl, subprocess, sys, threading, time
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode
 import bcrypt
 
 PC_USER = "acpc-pc"
 PRINT_USER = "acpc-print"
 STAFF_USER = "icpcadmin"
-MAX_PRINT = 2 << 20          # bytes of a print request (the file, base64, in JSON)
+MAX_PRINT = 8 << 20          # bytes of a print request (up to 5 MiB raw file, base64, in JSON)
+PRINT_PAGE_SIZE = 30
 IDEM_KEEP = 3600
 MAX_RECORD = 4096
 DEFAULT_SILENT_AFTER = 420   # fallback for legacy 5-min PCs; PCs reporting heartbeat_interval use 2*interval+30
@@ -291,8 +293,32 @@ def make_pdf(text, header):
     return bytes(out), len(pages)
 
 
+def count_pdf_pages(raw):
+    """Validate a PDF file and return its page count (>= 1), or None if invalid/unreadable."""
+    if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw[-4096:]:
+        return None
+    if shutil.which("pdfinfo"):
+        try:
+            r = subprocess.run(["pdfinfo", "-"], input=raw, capture_output=True, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0:
+            return None
+        m = re.search(rb"(?m)^Pages:\s+(\d+)\s*$", r.stdout)
+        if not m:
+            return None
+        pages = int(m.group(1))
+        return pages if pages >= 1 else None
+    # Pure-Python fallback when pdfinfo is absent
+    counts = [int(m.group(1)) for m in re.finditer(rb"/Type\s*/Pages\b[^>]*/Count\s+(\d+)", raw)]
+    if counts and max(counts) >= 1:
+        return max(counts)
+    pages = len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", raw))
+    return pages if pages >= 1 else None
+
+
 class PrintStore:
-    """STATE/print/N.json (the job) and N.pdf; the page limit per team over the last PERIOD seconds"""
+    """STATE/print/N.json (the job), N.pdf, and N.src (for text/code jobs); page limit per team over PERIOD s."""
 
     def __init__(self, path, limit, period):
         self.path, self.limit, self.period, self.lock = path, limit, period, threading.Lock()
@@ -317,8 +343,15 @@ class PrintStore:
     def used(self, team, now):
         return sum(j["pages"] for j in self.jobs.values() if j["team"] == team and j["t"] > now - self.period)
 
+    def _refusal(self, team, pages, now):
+        used = self.used(team, now)
+        if used + pages > self.limit:
+            return (f"page limit: {used} of {self.limit} pages used in the last "
+                    f"{self.period // 3600} hours, and this file has {pages}")
+        return None
+
     def add(self, job, text):
-        """(job, None) or (None, refusal message)"""
+        """(job, None) or (None, refusal message) for a UTF-8 text/code file."""
         with self.lock:
             now = time.time()
             stamp = time.strftime("%H:%M", time.localtime(now))
@@ -326,27 +359,62 @@ class PrintStore:
             seat = f"seat {job['location']}  " if job["location"] else ""
             left = f"{seat}{job['team']} ({job['teamname']}): {job['original']}"[:70]
             pdf, pages = make_pdf(text, lambda n, of: (left, f"{stamp}  page {n} of {of}"))
-            used = self.used(job["team"], now)
-            if used + pages > self.limit:
-                return None, (f"page limit: {used} of {self.limit} pages used in the last "
-                              f"{self.period // 3600} hours, and this file has {pages}")
+            refusal = self._refusal(job["team"], pages, now)
+            if refusal:
+                return None, refusal
             jid = max(self.jobs, default=0) + 1
-            job = dict(job, id=jid, t=round(now, 3), pages=pages, done=False)
+            job = dict(job, id=jid, t=round(now, 3), pages=pages, done=False, kind="text")
+            self.write(f"{jid}.src", text.encode("utf-8"))
             self.write(f"{jid}.pdf", pdf)
             self.write(f"{jid}.json", json.dumps(job).encode())
             self.jobs[jid] = job
             return job, None
 
-    def done(self, jid):
+    def add_pdf(self, job, raw_pdf, pages):
+        """(job, None) or (None, refusal message) for an uploaded PDF file."""
+        with self.lock:
+            now = time.time()
+            refusal = self._refusal(job["team"], pages, now)
+            if refusal:
+                return None, refusal
+            jid = max(self.jobs, default=0) + 1
+            job = dict(job, id=jid, t=round(now, 3), pages=pages, done=False, kind="pdf")
+            self.write(f"{jid}.pdf", raw_pdf)
+            self.write(f"{jid}.json", json.dumps(job).encode())
+            self.jobs[jid] = job
+            return job, None
+
+    def set_done(self, jid, done):
         with self.lock:
             j = self.jobs.get(jid)
             if not j:
                 return False
-            if not j["done"]:
-                updated = dict(j, done=True, done_t=round(time.time(), 3))
+            done = bool(done)
+            if bool(j.get("done")) != done:
+                updated = dict(j, done=done)
+                if done:
+                    updated["done_t"] = round(time.time(), 3)
+                else:
+                    updated.pop("done_t", None)
                 self.write(f"{jid}.json", json.dumps(updated).encode())
+                j.clear()
                 j.update(updated)
             return True
+
+    def done(self, jid):
+        return self.set_done(jid, True)
+
+    def get(self, jid):
+        with self.lock:
+            j = self.jobs.get(jid)
+            return dict(j) if j else None
+
+    def source(self, jid):
+        try:
+            p = Path(self.path) / f"{int(jid)}.src"
+            return p.read_text("utf-8") if jid in self.jobs and p.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            return None
 
     def pdf(self, jid):
         try:
@@ -355,29 +423,658 @@ class PrintStore:
             return None
 
 
+PRINT_CSS = """\
+:root {
+  color-scheme: light;
+  --canvas: #f3f5ef;
+  --paper: #fff;
+  --ink: #1d2722;
+  --muted: #52615a;
+  --rule: #d3dbd4;
+  --control: #839488;
+  --accent: #205843;
+  --accent-strong: #153f30;
+  --tint: #e7efe8;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font: 16px/1.5 system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+a { color: var(--accent); text-underline-offset: .18em; }
+a:hover { color: var(--accent-strong); }
+::selection { color: var(--accent-strong); background: #c6e4cc; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+h1 {
+  margin: 0;
+  font-size: 2rem;
+  line-height: 1.15;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+p { margin: .5rem 0 0; }
+.muted { color: var(--muted); }
+.shell { width: min(100% - 3rem, 74rem); margin-inline: auto; }
+main { padding-block: 2.5rem; }
+
+.skip, .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip:focus {
+  z-index: 1;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  padding: .5rem 1rem;
+  background: var(--paper);
+}
+
+.masthead { border-bottom: 1px solid var(--rule); background: var(--paper); }
+.masthead-inner {
+  min-height: 4.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.brand {
+  color: var(--ink);
+  font-weight: 750;
+  letter-spacing: -.025em;
+  text-decoration: none;
+}
+.brand::before {
+  display: inline-block;
+  width: .65rem;
+  height: .9rem;
+  margin-right: .55rem;
+  border: 2px solid var(--accent);
+  border-radius: 2px;
+  vertical-align: -.07rem;
+  content: "";
+}
+.masthead-meta { display: flex; align-items: center; gap: .75rem; font-size: .875rem; color: var(--muted); }
+
+button, input { font: inherit; }
+label { display: block; font-size: .875rem; font-weight: 650; }
+input, .button {
+  min-height: 2.5rem;
+  border: 1px solid var(--control);
+  border-radius: .375rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+input { min-width: 0; padding: .45rem .7rem; }
+input::placeholder { color: var(--muted); }
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: .4rem .85rem;
+  cursor: pointer;
+  font-size: .875rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.button:hover { background: var(--tint); }
+.button:active { background: var(--rule); }
+.button.primary { color: white; background: var(--accent); border-color: var(--accent); }
+.button.primary:hover, .button.primary:active { background: var(--accent-strong); }
+.button.small { min-height: 2.25rem; padding-inline: .7rem; }
+
+.login {
+  max-width: 28rem;
+  margin: 1.5rem auto;
+  padding: 2rem;
+  border: 1px solid var(--rule);
+  border-radius: .875rem;
+  background: var(--paper);
+}
+.error-actions { margin-top: 1.25rem; }
+
+.queue-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+.queue-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem; }
+.tabs { display: inline-flex; border: 1px solid var(--control); border-radius: .375rem; overflow: hidden; background: var(--paper); }
+.tab {
+  padding: .45rem .8rem;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  border-right: 1px solid var(--rule);
+  white-space: nowrap;
+}
+.tab:last-child { border-right: 0; }
+.tab:hover { background: var(--tint); color: var(--ink); }
+.tab.active { background: var(--accent); color: white; }
+
+.filter label { margin-bottom: .3rem; }
+.filter-fields { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.filter input { width: 13.5rem; }
+.clear { font-size: .875rem; margin-inline-start: .2rem; }
+
+.table-wrap, .empty {
+  border: 1px solid var(--rule);
+  border-radius: .75rem;
+  background: var(--paper);
+  overflow: auto;
+}
+table { border-collapse: collapse; width: 100%; text-align: left; }
+th, td { padding: .8rem .95rem; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+th { background: var(--tint); font-size: .8125rem; color: var(--muted); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: #f8faf6; }
+.filename { font-weight: 650; overflow-wrap: anywhere; }
+.seat { font-weight: 700; white-space: nowrap; }
+.team, .language { font-family: var(--mono); font-size: .875rem; }
+.team-name { font-weight: 600; display: block; }
+.team-user { font-family: var(--mono); font-size: .8rem; color: var(--muted); }
+.language { color: var(--muted); white-space: nowrap; }
+.language.pdf { color: #89282a; font-weight: 700; }
+.pages { color: var(--muted); font-size: .8125rem; white-space: nowrap; }
+.timestamp, .action { white-space: nowrap; }
+.timestamp { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
+.action { text-align: right; }
+.status { font-size: .875rem; font-weight: 650; white-space: nowrap; }
+.status.printed { color: var(--accent); }
+.status.pending { color: #79531d; }
+.row-actions { display: flex; align-items: center; justify-content: flex-end; gap: .8rem; }
+.row-actions .button { min-width: 4.75rem; }
+.text-button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: .8125rem;
+  padding: .4rem .1rem;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.text-button:hover { color: var(--accent); }
+.empty { padding: 2rem; }
+.empty p { color: var(--muted); }
+.pagination { display: flex; justify-content: end; gap: .5rem; margin-top: 1rem; }
+
+.preview { max-width: 62rem; margin-inline: auto; }
+.preview-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem 1rem;
+  margin-bottom: 1rem;
+}
+.toolbar-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+.document {
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: .75rem;
+  padding: 2rem;
+}
+.document-header { padding-bottom: 1.15rem; border-bottom: 1px solid var(--rule); }
+.document-header dl { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; margin: .75rem 0 0; }
+.document-header dl div { display: flex; gap: .45rem; align-items: baseline; font-size: .875rem; }
+.document-header dt { color: var(--muted); }
+.document-header dd { margin: 0; font-weight: 600; }
+.source { margin-top: 1rem; font: .875rem/1.55 var(--mono); }
+.source-row { display: grid; grid-template-columns: 6ch minmax(0, 1fr); min-height: 1.55em; }
+.line-number {
+  padding-right: .7ch;
+  border-right: 1px solid var(--rule);
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+.source code {
+  padding-left: 1.4ch;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  unicode-bidi: isolate;
+}
+.source.wide-gutter .source-row { grid-template-columns: 7ch minmax(0, 1fr); }
+.pdf-viewer {
+  margin-top: 1.25rem;
+  width: 100%;
+  height: 75vh;
+  min-height: 36rem;
+  border: 1px solid var(--rule);
+  border-radius: .5rem;
+  background: #e9ece6;
+}
+
+@media (max-width: 44rem) {
+  .shell { width: calc(100% - 2rem); }
+  main { padding-block: 1.75rem; }
+  .login, .document, .empty { padding: 1.2rem; }
+  table { min-width: 54rem; }
+  .source-row { grid-template-columns: 5ch minmax(0, 1fr); }
+}
+
+@page { margin: 14mm 13mm; }
+@media print {
+  :root { background: white; color: black; }
+  .masthead, .skip, .preview-toolbar { display: none; }
+  main.shell, .preview { margin: 0; padding: 0; width: 100%; max-width: none; }
+  .document { border: 0; border-radius: 0; padding: 0; }
+  .document-header { break-after: avoid; border-color: #aaa; }
+  .document-header h1 { font-size: 16pt; }
+  .document-header dl div, .document-header .team { font-size: 9pt; }
+  .source { font-size: 9pt; line-height: 1.4; }
+  .source-row { break-inside: avoid; min-height: 1.4em; }
+  .line-number { color: #444; border-color: #bbb; }
+}
+"""
+
+PRINT_JS = """\
+const printButton = document.querySelector("#print");
+const statusForm = document.querySelector("#print-status");
+const pdfFrame = document.querySelector("#pdf-frame");
+const queueRoot = document.querySelector("#print-queue");
+
+function markPrinted() {
+  if (statusForm && !statusForm.dataset.submitted) {
+    statusForm.dataset.submitted = "1";
+    statusForm.requestSubmit();
+  }
+}
+
+if (printButton) {
+  if (pdfFrame) {
+    const triggerPdfPrint = () => {
+      try {
+        const win = pdfFrame.contentWindow;
+        if (win) {
+          win.addEventListener("afterprint", markPrinted, { once: true });
+          win.focus();
+          win.print();
+          return;
+        }
+      } catch (_) {}
+      window.open(pdfFrame.src, "_blank");
+    };
+    printButton.addEventListener("click", triggerPdfPrint);
+    printButton.hidden = false;
+    if (printButton.dataset.autoPrint === "1") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("print");
+      window.history.replaceState(null, "", url);
+      pdfFrame.addEventListener("load", () => setTimeout(triggerPdfPrint, 150), { once: true });
+    }
+  } else {
+    window.addEventListener("afterprint", markPrinted, { once: true });
+    printButton.addEventListener("click", () => window.print());
+    printButton.hidden = false;
+    if (printButton.dataset.autoPrint === "1") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("print");
+      window.history.replaceState(null, "", url);
+      window.addEventListener("load", () => window.print(), { once: true });
+    }
+  }
+}
+
+if (queueRoot) {
+  const filterInput = document.querySelector("#team");
+  const initialFilter = filterInput ? filterInput.value : "";
+  setInterval(() => {
+    if (document.hidden) return;
+    if (filterInput && (document.activeElement === filterInput || filterInput.value !== initialFilter)) return;
+    window.location.reload();
+  }, 10000);
+}
+"""
+
+
+def _print_time(ts):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+
+
+def _print_iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts))
+
+
+def _print_layout(title, content, *, tools="", script=""):
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{html.escape(title)}</title>
+  <link rel="stylesheet" href="/print/style.css">
+  {script}
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a class="brand" href="/print">ACPC Print</a>
+      {tools}
+    </div>
+  </header>
+  <main class="shell" id="main">
+    {content}
+  </main>
+</body>
+</html>"""
+
+
+def _queue_query(team="", status="all", before="", after=""):
+    params = {}
+    if team:
+        params["team"] = team
+    if status in ("pending", "printed"):
+        params["status"] = status
+    if before:
+        params["before"] = str(before)
+    elif after:
+        params["after"] = str(after)
+    return urlencode(params)
+
+
+def _queue_url(team="", status="all", before="", after=""):
+    q = _queue_query(team, status, before, after)
+    return "/print?" + q if q else "/print"
+
+
+def print_queue_page(ps, query_str=""):
+    fields = parse_qs(query_str, keep_blank_values=True, max_num_fields=12)
+    one = lambda k: (fields.get(k, [""])[0] if len(fields.get(k, [])) == 1 else "")
+    team_filter = one("team").strip()[:64]
+    status_filter = one("status").strip()
+    if status_filter not in ("all", "pending", "printed"):
+        status_filter = "all"
+    before = one("before").strip()
+    after = one("after").strip()
+    if (before and after) or (before and not re.fullmatch(r"[0-9]{1,18}", before)) or (
+            after and not re.fullmatch(r"[0-9]{1,18}", after)):
+        return print_error_page("Invalid page parameter. Return to the print queue.")
+
+    with ps.lock:
+        all_jobs = list(ps.jobs.values())
+    all_pending = sum(1 for j in all_jobs if not j.get("done"))
+    all_printed = len(all_jobs) - all_pending
+
+    matched = all_jobs
+    if team_filter:
+        needle = team_filter.casefold()
+        matched = [
+            j for j in matched
+            if needle in str(j.get("team", "")).casefold()
+            or needle in str(j.get("teamname", "")).casefold()
+            or needle in str(j.get("location", "")).casefold()
+        ]
+    if status_filter == "pending":
+        matched = [j for j in matched if not j.get("done")]
+    elif status_filter == "printed":
+        matched = [j for j in matched if j.get("done")]
+
+    total = len(matched)
+    if after:
+        filtered = sorted((j for j in matched if j["id"] > int(after)), key=lambda j: j["id"])
+        more = len(filtered) > PRINT_PAGE_SIZE
+        rows = list(reversed(filtered[:PRINT_PAGE_SIZE]))
+    elif before:
+        filtered = sorted((j for j in matched if j["id"] < int(before)), key=lambda j: -j["id"])
+        more = len(filtered) > PRINT_PAGE_SIZE
+        rows = filtered[:PRINT_PAGE_SIZE]
+    else:
+        filtered = sorted(matched, key=lambda j: -j["id"])
+        more = len(filtered) > PRINT_PAGE_SIZE
+        rows = filtered[:PRINT_PAGE_SIZE]
+
+    newer = older = ""
+    if rows:
+        if (more and after) or before:
+            newer = _queue_url(team_filter, status_filter, after=rows[0]["id"])
+        if (more and not after) or after:
+            older = _queue_url(team_filter, status_filter, before=rows[-1]["id"])
+
+    q = _queue_query(team_filter, status_filter, before, after)
+    suffix = "?" + html.escape(q) if q else ""
+    print_suffix = suffix + "&amp;print=1" if suffix else "?print=1"
+    hidden_status = (f'<input type="hidden" name="status" value="{html.escape(status_filter)}">'
+                     if status_filter != "all" else "")
+    clear_url = _queue_url("", status_filter)
+    cleared = f'<a class="clear" href="{html.escape(clear_url)}">Clear</a>' if team_filter else ""
+
+    tabs = []
+    for key, label in (("all", f"All ({len(all_jobs)})"),
+                       ("pending", f"Pending ({all_pending})"),
+                       ("printed", f"Printed ({all_printed})")):
+        cls = "tab active" if status_filter == key else "tab"
+        tabs.append(f'<a class="{cls}" href="{html.escape(_queue_url(team_filter, key))}">{label}</a>')
+
+    controls = f"""
+    <div class="queue-controls">
+      <nav class="tabs" aria-label="Filter by status">{"".join(tabs)}</nav>
+      <form class="filter" method="get" action="/print">
+        {hidden_status}
+        <label for="team">Team or seat</label>
+        <div class="filter-fields">
+          <input id="team" name="team" value="{html.escape(team_filter)}" maxlength="64" placeholder="team, name, or seat">
+          <button class="button" type="submit">Filter</button>
+          {cleared}
+        </div>
+      </form>
+    </div>"""
+
+    if rows:
+        entries = []
+        for j in rows:
+            jid = j["id"]
+            fname = html.escape(j.get("original") or f"job-{jid}")
+            is_pdf = j.get("kind") == "pdf" or str(j.get("original", "")).lower().endswith(".pdf") and ps.source(jid) is None
+            ext = "PDF" if is_pdf else html.escape(
+                Path(j.get("original", "")).suffix.upper().lstrip(".") or (j.get("language") or "TEXT").upper()
+            )
+            ext_cls = "language pdf" if is_pdf else "language"
+            pages = j.get("pages", 1)
+            page_txt = f"{pages}p"
+            printed = bool(j.get("done"))
+            done_tip = _print_time(j["done_t"]) if j.get("done_t") else "Printed"
+            status_html = (
+                f'<span class="status printed" title="{html.escape(done_tip)}">Printed</span>'
+                if printed else '<span class="status pending">Pending</span>'
+            )
+            print_label = "Reprint" if printed else "Print"
+            print_class = "" if printed else " primary"
+            toggle_label = "Mark pending" if printed else "Mark printed"
+            seat = html.escape(j.get("location") or "—")
+            tname = html.escape(j.get("teamname") or j.get("team") or "")
+            tuser = html.escape(j.get("team") or "")
+            team_cell = (f'<span class="team-name">{tname}</span><span class="team-user">{tuser}</span>'
+                         if tname != tuser else f'<span class="team">{tuser}</span>')
+            entries.append(f"""
+            <tr>
+              <td><a class="filename" href="/print/{jid}{suffix}">{fname}</a></td>
+              <td class="seat">{seat}</td>
+              <td>{team_cell}</td>
+              <td><span class="{ext_cls}">{ext}</span> <span class="pages">{page_txt}</span></td>
+              <td class="timestamp">
+                <time datetime="{html.escape(_print_iso(j['t']))}">{_print_time(j['t'])}</time>
+              </td>
+              <td>{status_html}</td>
+              <td class="action">
+                <div class="row-actions">
+                  <a class="button small{print_class}" href="/print/{jid}{print_suffix}"
+                    aria-label="{print_label} {fname} from {tuser}">{print_label}</a>
+                  <form method="post" action="/print/{jid}/status{suffix}">
+                    <input type="hidden" name="printed" value="{0 if printed else 1}">
+                    <button class="text-button" type="submit"
+                      aria-label="{toggle_label} {fname} from {tuser}">{toggle_label}</button>
+                  </form>
+                </div>
+              </td>
+            </tr>""")
+        results = f"""
+        <div class="table-wrap" role="region" aria-label="Print queue" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">File</th><th scope="col">Seat</th><th scope="col">Team</th>
+                <th scope="col">Type</th><th scope="col">Received</th><th scope="col">Status</th>
+                <th scope="col"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>{"".join(entries)}</tbody>
+          </table>
+        </div>"""
+    else:
+        if team_filter:
+            msg = f"No print jobs matching {html.escape(team_filter)}."
+        elif status_filter == "pending":
+            msg = "Nothing waiting to print."
+        elif q and total:
+            msg = 'No jobs on this page. <a href="/print">Return to the latest jobs</a>.'
+        else:
+            msg = "Files will appear here when teams print through DOMjudge."
+        results = f'<div class="empty"><strong>No print jobs to display</strong><p>{msg}</p></div>'
+
+    pagination = ""
+    if newer or older:
+        links = []
+        if newer:
+            links.append(f'<a class="button" href="{html.escape(newer)}">Newer</a>')
+        if older:
+            links.append(f'<a class="button" href="{html.escape(older)}">Older</a>')
+        pagination = '<nav class="pagination" aria-label="Queue pages">' + "".join(links) + "</nav>"
+
+    noun = "job" if total == 1 else "jobs"
+    tools = f'<div class="masthead-meta"><span>To print: {all_pending}</span><span>Auto-refresh: 10s</span></div>'
+    return _print_layout(
+        f"({all_pending}) ACPC Print",
+        f"""
+    <section id="print-queue">
+      <div class="queue-header">
+        <div>
+          <h1>Print queue</h1>
+          <p class="muted">{total:,} {noun} · To print: {all_pending}</p>
+        </div>
+        {controls}
+      </div>
+      {results}
+      {pagination}
+    </section>""",
+        tools=tools,
+        script='<script src="/print/print.js" defer></script>',
+    )
+
+
+def print_preview_page(ps, jid, query_str=""):
+    j = ps.get(jid)
+    if j is None:
+        return None
+    fields = parse_qs(query_str, keep_blank_values=True, max_num_fields=12)
+    one = lambda k: (fields.get(k, [""])[0] if len(fields.get(k, [])) == 1 else "")
+    auto_print = one("print") == "1"
+    back_q = _queue_query(
+        one("team").strip()[:64],
+        one("status").strip() if one("status").strip() in ("pending", "printed") else "all",
+        one("before").strip() if re.fullmatch(r"[0-9]{1,18}", one("before").strip()) else "",
+        one("after").strip() if re.fullmatch(r"[0-9]{1,18}", one("after").strip()) else "",
+    )
+    back_url = "/print?" + back_q if back_q else "/print"
+    suffix = "?" + html.escape(back_q) if back_q else ""
+
+    fname = j.get("original") or f"job-{jid}"
+    seat = j.get("location") or ""
+    tname = j.get("teamname") or j.get("team") or ""
+    tuser = j.get("team") or ""
+    team_disp = f"{tname} ({tuser})" if tname and tname != tuser else tuser
+    pages = j.get("pages", 1)
+    printed = bool(j.get("done"))
+    toggle_val = 0 if printed else 1
+    toggle_label = "Mark pending" if printed else "Mark printed"
+    src = ps.source(jid) if j.get("kind") != "pdf" else None
+
+    seat_dl = f'<div><dt>Seat</dt><dd class="seat">{html.escape(seat)}</dd></div>' if seat else ""
+    header_dl = f"""
+        <header class="document-header">
+          <h1>{html.escape(fname)}</h1>
+          <dl>
+            {seat_dl}
+            <div><dt>Team</dt><dd class="team">{html.escape(team_disp)}</dd></div>
+            <div><dt>Pages</dt><dd>{pages}</dd></div>
+            <div><dt>Received</dt><dd><time datetime="{html.escape(_print_iso(j['t']))}">{_print_time(j['t'])}</time></dd></div>
+            <div><dt>Job</dt><dd>#{jid}</dd></div>
+          </dl>
+        </header>"""
+
+    if src is not None:
+        normalized = src.replace("\r\n", "\n").replace("\r", "\n")
+        lines = normalized.removesuffix("\n").split("\n")
+        listing = [
+            f'<div class="source-row"><span class="line-number" aria-hidden="true">{idx}</span>'
+            f'<code>{html.escape(line)}</code></div>'
+            for idx, line in enumerate(lines, start=1)
+        ]
+        gutter = " wide-gutter" if len(lines) >= 10000 else ""
+        body_html = f'<div class="source{gutter}" aria-label="Source code">{"".join(listing)}</div>'
+        btn_label = "Print code"
+    else:
+        body_html = f'<iframe id="pdf-frame" class="pdf-viewer" src="/print/{jid}.pdf" title="{html.escape(fname)}"></iframe>'
+        btn_label = "Print PDF"
+
+    return _print_layout(
+        f"{fname} · ACPC Print",
+        f"""
+    <section class="preview">
+      <nav class="preview-toolbar" aria-label="Print preview">
+        <a href="{html.escape(back_url)}">Back to queue</a>
+        <div class="toolbar-actions">
+          <a class="button small" href="/print/{jid}.pdf" target="_blank">Open PDF</a>
+          <form method="post" action="/print/{jid}/status{suffix}">
+            <input type="hidden" name="printed" value="{toggle_val}">
+            <button class="button small" type="submit">{toggle_label}</button>
+          </form>
+          <button class="button primary small" id="print" type="button" data-auto-print="{int(auto_print)}" hidden>{btn_label}</button>
+          <form id="print-status" method="post" action="/print/{jid}/status{suffix}" hidden>
+            <input type="hidden" name="printed" value="1">
+          </form>
+          <noscript><span>Use your browser’s Print command.</span></noscript>
+        </div>
+      </nav>
+      <article class="document" aria-label="Printable document">
+        {header_dl}
+        {body_html}
+      </article>
+    </section>""",
+        script='<script src="/print/print.js" defer></script>',
+    )
+
+
+def print_error_page(message, back_url="/print"):
+    return _print_layout(
+        "Request error · ACPC Print",
+        f"""
+    <section class="login">
+      <h1>Request error</h1>
+      <p>{html.escape(message)}</p>
+      <p class="error-actions"><a class="button" href="{html.escape(back_url)}">Return to print queue</a></p>
+    </section>""",
+    )
+
+
 def print_page(ps):
-    def row(j, button):
-        when = time.strftime("%H:%M", time.localtime(j["t"]))
-        cells = [str(j["id"]), when, html.escape(j["teamname"]), html.escape(j["team"]), html.escape(j["location"]),
-                 html.escape(j["original"]), str(j["pages"])]
-        act = f'<a href="/print/{j["id"]}.pdf" target="_blank">Open PDF</a>'
-        if button:
-            act += (f' <form method="post" action="/print/{j["id"]}/done" style="display:inline">'
-                    f'<button>Done</button></form>')
-        return "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + f"<td>{act}</td></tr>"
-    head = "<tr><th>#</th><th>Time</th><th>Team</th><th>User</th><th>Seat</th><th>File</th><th>Pages</th><th></th></tr>"
-    jobs = sorted(ps.jobs.values(), key=lambda j: j["id"])
-    new = [j for j in jobs if not j["done"]]
-    done = sorted([j for j in jobs if j["done"]], key=lambda j: -j.get("done_t", 0))[:50]
-    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="10">
-<title>({len(new)}) ACPC printing</title><style>body{{font-family:sans-serif;margin:2em}}table{{border-collapse:collapse}}
-td,th{{border:1px solid #bbb;padding:4px 8px;text-align:left}}h2{{margin-top:1.5em}}.none{{color:#777}}</style></head>
-<body><h1>ACPC printing</h1><p>Open a job, print it (Ctrl+P), then press Done. Oldest first; the page refreshes
-every 10 seconds.</p><h2>To print: {len(new)}</h2>
-{"<table>" + head + "".join(row(j, True) for j in new) + "</table>" if new else '<p class="none">Nothing to print.</p>'}
-<h2>Printed (the last 50, for reprints)</h2>
-{"<table>" + head + "".join(row(j, False) for j in done) + "</table>" if done else '<p class="none">None yet.</p>'}
-</body></html>"""
+    return print_queue_page(ps)
 
 
 def metrics(store, prints, silent_after=DEFAULT_SILENT_AFTER, expected_path=None,
@@ -741,8 +1438,30 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             self.end_headers()
             self.wfile.write(data)
 
+        def print_headers(self, allow_frame=False):
+            csp = (
+                "frame-ancestors 'self'"
+                if allow_frame else
+                "default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; "
+                "form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            )
+            return [
+                ("X-Content-Type-Options", "nosniff"),
+                ("Referrer-Policy", "same-origin"),
+                ("Content-Security-Policy", csp),
+            ]
+
+        def check_same_origin(self):
+            origin = self.headers.get("Origin")
+            host = self.headers.get("Host", "")
+            if origin is not None and origin not in (f"https://{host}", f"http://{host}"):
+                return False
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                return False
+            return True
+
         def do_GET(self):
-            path = self.path.split("?")[0]
+            path, _, query = self.path.partition("?")
             if path == "/v1/health":
                 return self.send(200, {"ok": True})
             if path == "/metrics":
@@ -751,9 +1470,27 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                 return self.raw(200, "text/plain; version=0.0.4",
                                 metrics(store, prints, silent_after=silent_after,
                                         expected_path=expected_path).encode())
+            if path == "/print/style.css":
+                if self.staff():
+                    self.raw(200, "text/css; charset=utf-8", PRINT_CSS.encode(), self.print_headers())
+                return
+            if path == "/print/print.js":
+                if self.staff():
+                    self.raw(200, "text/javascript; charset=utf-8", PRINT_JS.encode(), self.print_headers())
+                return
             if path in ("/print", "/print/"):
                 if self.staff():
-                    self.raw(200, "text/html; charset=utf-8", print_page(prints).encode())
+                    self.raw(200, "text/html; charset=utf-8",
+                             print_queue_page(prints, query).encode(), self.print_headers())
+                return
+            m = re.fullmatch(r"/print/(\d+)", path)
+            if m:
+                if self.staff():
+                    page = print_preview_page(prints, int(m.group(1)), query)
+                    if page is None:
+                        return self.raw(404, "text/html; charset=utf-8",
+                                        print_error_page("Print job not found.").encode(), self.print_headers())
+                    self.raw(200, "text/html; charset=utf-8", page.encode(), self.print_headers())
                 return
             m = re.fullmatch(r"/print/(\d+)\.pdf", path)
             if m:
@@ -762,6 +1499,7 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                     if pdf is None:
                         return self.err(404, "not_found", "No such job.")
                     self.raw(200, "application/pdf", pdf,
+                             self.print_headers(allow_frame=True) +
                              [("Content-Disposition", f'inline; filename="acpc-print-{int(m.group(1))}.pdf"')])
                 return
             if path == "/v1/teamlist":
@@ -776,16 +1514,44 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             self.err(404, "not_found", "No such endpoint.")
 
         def do_POST(self):
-            path = self.path.split("?")[0]
-            m = re.fullmatch(r"/print/(\d+)/done", path)
+            path, _, query = self.path.partition("?")
+            m = re.fullmatch(r"/print/(\d+)/(done|status)", path)
             if m:
-                self.body(4096)
+                raw_body = self.body(4096)
+                if raw_body is None:
+                    return
                 if not self.staff():
                     return
-                if not prints.done(int(m.group(1))):
+                if not self.check_same_origin():
+                    return self.raw(403, "text/html; charset=utf-8",
+                                    print_error_page("Open the print queue directly to submit this form.").encode(),
+                                    self.print_headers())
+                jid, action = int(m.group(1)), m.group(2)
+                if action == "done":
+                    want_done = True
+                else:
+                    try:
+                        fields = parse_qs(raw_body.decode("utf-8"), keep_blank_values=True, max_num_fields=12)
+                    except (UnicodeDecodeError, ValueError):
+                        return self.raw(400, "text/html; charset=utf-8",
+                                        print_error_page("Invalid status update.").encode(), self.print_headers())
+                    vals = fields.get("printed", [])
+                    if len(vals) != 1 or vals[0] not in ("0", "1"):
+                        return self.raw(400, "text/html; charset=utf-8",
+                                        print_error_page("Invalid printed status.").encode(), self.print_headers())
+                    want_done = vals[0] == "1"
+                if not prints.set_done(jid, want_done):
                     return self.err(404, "not_found", "No such job.")
+                qfields = parse_qs(query, keep_blank_values=True, max_num_fields=12)
+                one = lambda k: (qfields.get(k, [""])[0] if len(qfields.get(k, [])) == 1 else "")
+                loc = _queue_url(
+                    one("team").strip()[:64],
+                    one("status").strip() if one("status").strip() in ("pending", "printed") else "all",
+                    one("before").strip() if re.fullmatch(r"[0-9]{1,18}", one("before").strip()) else "",
+                    one("after").strip() if re.fullmatch(r"[0-9]{1,18}", one("after").strip()) else "",
+                )
                 self.send_response(303)
-                self.send_header("Location", "/print")
+                self.send_header("Location", loc)
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
@@ -844,20 +1610,37 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                 return self.err(503, "unavailable", "Printing is not set up.")
             try:
                 j = json.loads(body.decode("utf-8"))
-                text = base64.b64decode(j["file"], validate=True).decode("utf-8", "replace")
+                raw = base64.b64decode(j["file"], validate=True)
                 job = {k: str(j.get(k, ""))[:200] for k in ("team", "teamname", "location", "original", "language")}
             except (UnicodeDecodeError, ValueError, KeyError, TypeError):
                 return self.err(400, "bad_request", "Bad request.")
             if not job["team"]:
                 return self.err(400, "bad_request", "Bad request.")
+            if not raw:
+                return self.err(400, "bad_request", "File is empty.")
             job["teamname"] = job["teamname"] or job["team"]
             if not job["location"] and job["team"] in teams:
                 job["location"] = teams[job["team"]].get("location", "")
-            done, refusal = prints.add(job, text)
+            if raw.startswith(b"%PDF-"):
+                pages = count_pdf_pages(raw)
+                if pages is None:
+                    return self.err(400, "invalid_pdf", "Invalid or unreadable PDF file.")
+                done, refusal = prints.add_pdf(job, raw, pages)
+            else:
+                if b"\x00" in raw:
+                    return self.err(400, "unsupported_file", "Only UTF-8 text/code files and PDF files can be printed.")
+                try:
+                    text = raw.decode("utf-8-sig")
+                except UnicodeDecodeError:
+                    return self.err(400, "unsupported_file", "Only UTF-8 text/code files and PDF files can be printed.")
+                if not text.strip():
+                    return self.err(400, "bad_request", "File is empty.")
+                done, refusal = prints.add(job, text)
             if refusal:
                 self.log_message("print refused for %s: %s", job["team"], refusal)
                 return self.err(403, "page_limit", refusal)
-            self.log_message("print job %d: %s, %s, %d pages", done["id"], job["team"], job["original"], done["pages"])
+            self.log_message("print job %d (%s): %s, %s, %d pages",
+                             done["id"], done.get("kind", "text"), job["team"], job["original"], done["pages"])
             self.send(201, {"ok": True, "id": done["id"], "pages": done["pages"]})
 
         def log_message(self, fmt, *a):

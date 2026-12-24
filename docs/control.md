@@ -32,6 +32,29 @@ systemd credentials refresh. Run the full control play once before using individ
 ## A contest day: `playbooks/contest-day.yml`
 
 **Changing days deletes all team backups and forces logout.** Run only between sessions.
+
+**For the existing contest teams, use `-e match_existing_teams=true` on every preview,
+apply and retry.** Include the PKI vault on the preview too. The normal bulk import
+uses login-based IDs and can create duplicate teams or clear existing affiliations.
+To change logins or seats while retaining the same teams, run the following from this checkout.
+Set `roster` to the verified private directory and `image` to the release running in the lab.
+Review the preview and replace VERSION with the exact version it reports before applying.
+
+```sh
+ansible-playbook playbooks/contest-day.yml --tags servers --check --diff -e match_existing_teams=true -e team_list="$roster" -e expected_image="$image" --ask-become-pass --vault-id acpc-pki@prompt
+ansible-playbook playbooks/contest-day.yml --tags servers -e match_existing_teams=true -e team_list="$roster" -e expected_image="$image" -e confirm_roster=VERSION --ask-become-pass --vault-id acpc-pki@prompt
+```
+
+This mode requires one exact live team display name per roster entry, a visible affiliated
+participant and one enabled team-only account. It changes seats where needed, retains the
+live organization and updates logins and passwords by existing user ID. It leaves unmatched
+records alone. Review those separately. If a name changes, reconcile it in DOMjudge first.
+The play checks IDs, affiliations, logins, seats and counts before rotating backups.
+An interrupted run can leave some logins updated. Retry the same verified directory with
+the same option. Check the served list and signature and verify PC heartbeats after publication.
+
+### Fresh team import
+
 Prepare a private signed directory with the matching image checkout and `live/team-list.py make`.
 The same tool's `check DIR` validates the signature, names, UIDs, seats, password hashes,
 derived tokens and DOMjudge imports. Preview from this repository:
@@ -56,7 +79,7 @@ timestamps, requires the exact new version, and refuses server changes in contes
 Only the already published digest can be pushed with `--tags pcs`. PCs verify signatures
 and require a later timestamp. The heartbeat also picks up changes within about five minutes.
 
-1. Import teams then accounts over verified HTTPS. Stop on failure before touching backups.
+1. For a fresh roster, import teams then accounts over verified HTTPS. Stop on failure before touching backups.
    Disable obsolete accounts separately. The import does not delete them. **It clears every team's
    affiliation** (the roster carries none), so set affiliations after the last import of the day and
    again after any later one.
@@ -156,20 +179,24 @@ The printer is on no network (it has wifi, but is not on the university's), so n
 anything: **a person prints by hand** from a PC on the network that the printer is attached to (decided
 2026-12-10; the held CUPS queue of 2026-12-08 assumed a reachable printer and is removed by role `printing`).
 
-1. Teams print as before: the team page's Print tab, or the contestant image's `printfile` (DOMjudge's API,
+1. Teams print as before: the team page's Print tab (UTF-8 source/text files and PDF files up to 5 MiB),
+   or the contestant image's `printfile` CLI for UTF-8 source/text files (DOMjudge's API,
    `POST /api/v4/printing/team`).
 2. DOMjudge's `print_command` is `acpc-print` (`roles/printing/files/acpc-print`, bind-mounted read-only into
    the domserver container at `/opt/acpc-print`, with `acpc-print.conf` and ACPC's CA): it posts the file to
-   acpc-api on this VM (`POST /v1/print`, HTTPS, user `acpc-print` with the print key). acpc-api lays it out
-   as an A4 PDF (Courier, the team, its seat, the file, the time and "page X of Y" on every page; characters
-   outside Latin-1 print as "?"), checks the team's page limit and keeps it in `/var/lib/acpc-api/print/`
-   (`/var/lib/private/acpc-api/print/` on disk). The team sees DOMjudge's message: queued, how many pages, or
-   why not.
+   acpc-api on this VM (`POST /v1/print`, HTTPS, user `acpc-print` with the print key). For UTF-8 text/code,
+   acpc-api stores the source (for the line-numbered HTML print view) and an A4 PDF copy; for uploaded PDFs,
+   acpc-api validates and counts pages with `pdfinfo` and stores the PDF intact. Both count against the team's
+   page limit and are kept in `/var/lib/acpc-api/print/` (`/var/lib/private/acpc-api/print/` on disk).
+   Non-UTF-8 non-PDF binaries are refused cleanly. The team sees DOMjudge's message: queued, how many pages,
+   or why not.
 3. **The print person** opens `https://<acm5>:8631/print` in a browser and logs in as `icpcadmin` with
    the value of `icpcadmin_password` from the private image settings. This credential also grants PC sudo.
-   Verify the certificate against the ACPC CA before entering it. The
-   page lists new jobs oldest first (team, seat, file, pages) and refreshes every 10 seconds: open a job's
-   PDF, print it (Ctrl+P), press Done. Done jobs stay listed (the last 50) for reprints.
+   Verify the certificate against the ACPC CA before entering it. The queue lists jobs newest first with
+   All/Pending/Printed tabs, team/seat filtering, pagination, and 10-second auto-refresh (paused while
+   typing in the filter box). Clicking **Print** opens the printable source view (or embedded PDF view) and
+   triggers the browser print dialog, automatically marking the job **Printed** when the dialog closes;
+   **Mark pending** / **Mark printed** toggle status manually and **Reprint** prints again.
 
 * **Page limit:** 100 pages per team in any 24 hours (`acpc_api_print_page_limit`, `acpc_api_print_period`),
   counted by acpc-api; a job that would pass it is refused whole and the team is told how many pages it has
