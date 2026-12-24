@@ -73,6 +73,17 @@ class MonitoringTests(unittest.TestCase):
             self.assertIn(name, exported, f"{name} is not exported by acpc-api or the textfile script")
         self.assertTrue(all(r.get("labels", {}).get("severity") in ("warning", "critical")
                             for g in rules["groups"] for r in g["rules"]))
+        # Table panels must use instant queries so Prometheus range steps never duplicate rows.
+        for p in dash["panels"]:
+            if p.get("type") == "table":
+                for t in p.get("targets", []):
+                    self.assertTrue(t.get("instant"), f"Table panel {p['title']!r} target {t['refId']} must be instant")
+                    self.assertEqual(t.get("format"), "table", f"Table panel {p['title']!r} target {t['refId']} must use table format")
+        # Every alert rule must carry a human-readable problem label and summary annotation.
+        for g in rules["groups"]:
+            for r in g["rules"]:
+                self.assertTrue(r.get("labels", {}).get("problem"), f"Rule {r['alert']} missing problem label")
+                self.assertTrue(r.get("annotations", {}).get("summary"), f"Rule {r['alert']} missing summary annotation")
 
 
 if __name__ == "__main__":

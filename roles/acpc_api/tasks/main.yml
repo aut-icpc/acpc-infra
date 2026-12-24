@@ -74,16 +74,17 @@
     msg: "No {{ acpc_api_print_key_file }}: printing stays off (docs/control.md, \"Printing\", how to make it)."
   when: not acpc_api_print_key_stat.stat.exists
 
-- name: Start with an empty team list (playbooks/contest-day.yml loads the real one)
+- name: Start with an empty team list and expected versions (playbooks/contest-day.yml loads the real ones)
   ansible.builtin.copy:
     content: "{{ item.content }}"
     dest: "/etc/acpc-api/{{ item.dest }}"
-    mode: '0600'
+    mode: "{{ item.mode | default('0600') }}"
     force: false
   loop:
     - {content: '{"version": "none", "teams": []}', dest: teams.json}
     # its signature, served with it to the PCs (/v1/teamlist); empty: nothing served
     - {content: '', dest: teams.json.sig}
+    - {content: '{}', dest: expected.json, mode: '0644'}
 
 - name: Install the unit
   ansible.builtin.template:

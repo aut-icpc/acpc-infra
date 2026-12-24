@@ -8,8 +8,8 @@ in [capacity.md](capacity.md). See the [operations checklist](readiness.md) for 
 | --- | --- | --- |
 | CPU, memory, disks, network, clock, failed systemd units of **every VM** | vm.acm1-5 | Ubuntu's `prometheus-node-exporter` on `<vm>:9100` (role `node_exporter`) |
 | **DOMjudge**: queued and judging submissions, teams logged in, submissions | vm.acm1 | DOMjudge's own `/api/v4/metrics/prometheus` over HTTPS, read-only API account `metrics` (role `domjudge` makes it) |
-| **The contest PCs** (heard, silent, image and team-list versions, clocks) and **the print queue** | vm.acm5 | acpc-api's `/metrics` (answers only requests from vm.acm5 itself) |
-| Each team's **backup filesystem** use, **certificate expiry** (judge, vm.acm5) | vm.acm5 | `acpc-monitor-textfile` every 5 minutes into node_exporter's textfile directory |
+| **The contest PCs** (per-PC online/offline, desk, code, IP, team, seat, RAM/disk, failed service names, backup state, clock, image/roster version, waiting desks) and **the print queue** | vm.acm5 | acpc-api's `/metrics` (answers only requests from vm.acm5 itself) |
+| Each team's **backup filesystem** use and mount status, **certificate expiry** (judge, vm.acm5) | vm.acm5 | `acpc-monitor-textfile` every minute into node_exporter's textfile directory |
 | Collection, 30 days of history, alert rules | vm.acm5 | Prometheus 3.16 in Docker, on `127.0.0.1:9090` only |
 | Dashboard and the alerts' state | vm.acm5 | Grafana 13 in Docker, `https://<acm5>:3000` (vm.acm5's certificate), login `admin` |
 
@@ -17,14 +17,16 @@ Both images are pinned by digest and pulled through role `docker_compose`'s Dock
 together; vm.acm5 needs AUT's portal for the pull and for Ubuntu's Docker packages). Grafana is told not to call
 the internet (no update checks, news or plugin catalogue).
 
-**Alert rules** (`roles/monitoring/files/rules.yml`): a target down; judging stalled (queued, nothing judging);
-the judge queue long (> 12, warning) or breaching (> 30, critical: [capacity.md](capacity.md), the runbook R9);
-a disk under 10% free; memory under 10%; a clock unsynchronised or off by > 0.5 s; a failed systemd unit;
-rest-server, acpc-api or the backup mounts not running for a minute (critical; also when stopped or restarting,
-which is not "failed"); a team's backup filesystem over 90%; contest PCs silent > 12 minutes or with unsynchronised clocks; a print job
-waiting > 10 minutes; a certificate expiring within 30 days. They show in Grafana's dashboard ("Firing alerts")
-and Prometheus's `/alerts`. **Where alerts are sent is not decided** (see the operations checklist): today someone has to look
-at the dashboard (a screen in the staff room).
+**Alert rules** (`roles/monitoring/files/rules.yml`, grouped into `acpc-servers`, `acpc-judging`, and `acpc-pcs`):
+every rule carries identifying labels (`desk`, `code`, `ip`, `team`, `seat`, `vm`, `worker`, `unit`, `backup`) and a `problem` label plus `summary`/`description` annotations so both Grafana's Active Alerts table (instant query, 10 s dashboard refresh) and Prometheus `/alerts` immediately show which exact PC, VM, worker or service is affected:
+
+- **Servers (`vm.acm1–5`):** scrape target down (30 s); critical VM service not active (`rest-server`, `acpc-api`, `acpc-backup-mounts`, `docker`, `chrony`, 30 s — excluded from `UnitFailed` to prevent duplicates); any other failed systemd unit (30 s); disk under 10% free (1 m); memory under 10% (2 m); clock unsynchronised or offset > 0.5 s (2 m); per-team server backup filesystem not mounted (1 m) or over 90% full (2 m); print job waiting > 10 min; TLS certificate expiring within 30 days.
+- **Judging:** queue/worker collector stale (> 45 s); per-worker judgehost silent (> 60 s for 30 s); judging stalled (queued > 0, active == 0, 1 m); queue long (> 12 and <= 30, 30 s) or breaching (> 30, 30 s, mutually exclusive); oldest initial submission wait > 60 s; verdict p95 > 60 s; DOMjudge DB backup older than 25 min.
+- **Contest PCs (per-PC, anti-storm):**
+  - `ContestPCSilent` (critical, `for: 0s`): fires as soon as a PC misses its heartbeat threshold — **2 minutes (120 s)** for PCs with the 45 s heartbeat timer (`2 * 45 + 30`, tolerating 1 dropped heartbeat or `acpc-api` restart) or **7 minutes (420 s)** for legacy 5-min PCs. While a PC is offline, `acpc-api` suppresses its secondary health metrics so one unplugged PC fires **only `ContestPCSilent`** rather than a cascade of stale alerts. Mapped desks in `locations.json` never age out of monitoring; unmapped PCs stay tracked for 12 hours.
+  - Online PC alerts: `ContestPCUnitFailed` (critical, `for: 0s`, naming the exact failed systemd unit; excludes `acpc-backup-sync.service` which has dedicated state-aware backup alerts), `ContestPCBackupError` (critical, `for: 0s`), `ContestPCBackupPending` (warning, `for: 4m`), `ContestPCDataLow` (< 128 MiB, 1 m), `ContestPCMemoryLow` (< 200 MiB, 2 m), `ContestPCClockUnsynced` (2 m), `ContestPCVersionMismatch` (2 m), `ContestPCDebugMode` (0 s), `ContestPCCacheIncomplete` (2 m), `ContestPCWrongSeat` (1 m), and `ContestTeamDuplicateLogin` (1 m).
+
+**Where alerts are sent is not decided** (see the operations checklist): today someone watches the Grafana overview dashboard (auto-refreshing every 10 s).
 
 ## Deploying
 

@@ -145,10 +145,11 @@
           content: |
             # Managed by Ansible (role monitoring).
             [Unit]
-            Description=ACPC metrics for node_exporter every 5 minutes
+            Description=ACPC metrics for node_exporter every minute
             [Timer]
             OnBootSec=1min
-            OnUnitActiveSec=5min
+            OnUnitActiveSec=1min
+            AccuracySec=5s
             [Install]
             WantedBy=timers.target
     - name: Start the timer

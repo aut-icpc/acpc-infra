@@ -5,19 +5,19 @@
   "acpc"
  ],
  "timezone": "Asia/Tehran",
- "refresh": "30s",
+ "refresh": "10s",
  "time": {
-  "from": "now-3h",
+  "from": "now-1h",
   "to": "now"
  },
  "schemaVersion": 39,
- "version": 2,
+ "version": 3,
  "editable": false,
  "panels": [
   {
    "id": 1,
    "type": "row",
-   "title": "Judging (SLO: queue wait p95 <= 30 s, verdict p95 <= 60 s in the rush)",
+   "title": "Status & Active Alerts",
    "collapsed": false,
    "gridPos": {
     "x": 0,
@@ -28,8 +28,8 @@
    "panels": []
   },
   {
-   "id": 2,
-   "title": "Queued submissions",
+   "id": 201,
+   "title": "Active alerts",
    "type": "stat",
    "datasource": {
     "type": "prometheus",
@@ -44,8 +44,149 @@
    "targets": [
     {
      "refId": "A",
+     "expr": "count(ALERTS{alertstate=\"firing\",severity=\"critical\"}) or vector(0)",
+     "legendFormat": "Critical",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "count(ALERTS{alertstate=\"firing\",severity=\"warning\"}) or vector(0)",
+     "legendFormat": "Warning",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Warning"
+      },
+      "properties": [
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name"
+   }
+  },
+  {
+   "id": 101,
+   "title": "Judgehosts (< 60 s)",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 4,
+    "y": 1,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "sum(time() - acpc_judge_last_poll_seconds <= bool 60)",
+     "legendFormat": "Online",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "count(acpc_judge_last_poll_seconds)",
+     "legendFormat": "Expected",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "graphMode": "none",
+    "textMode": "value_and_name"
+   }
+  },
+  {
+   "id": 2,
+   "title": "Judge queue",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 1,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
      "expr": "sum(acpc_judge_queued)",
-     "legendFormat": "",
+     "legendFormat": "Queued",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "sum(acpc_judge_active)",
+     "legendFormat": "Judging",
+     "instant": true,
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -72,76 +213,38 @@
       ]
      }
     },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 3,
-   "title": "Being judged",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 4,
-    "y": 1,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "sum(acpc_judge_active)",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Judging"
+      },
+      "properties": [
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "blue",
+           "value": null
+          }
+         ]
+        }
+       }
+      ]
      }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
+    ]
    },
-   "options": {}
+   "options": {
+    "graphMode": "none",
+    "textMode": "value_and_name"
+   }
   },
   {
-   "id": 4,
-   "title": "Teams logged in",
+   "id": 8,
+   "title": "Contest PCs",
    "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 1,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "sum(domjudge_teams_logged_in)",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 5,
-   "title": "Firing alerts",
-   "type": "table",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -149,14 +252,818 @@
    "gridPos": {
     "x": 12,
     "y": 1,
-    "w": 12,
-    "h": 8
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_pcs{state=\"heard\"}",
+     "legendFormat": "Online",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "acpc_pcs{state=\"silent\"}",
+     "legendFormat": "Offline",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Offline"
+      },
+      "properties": [
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "red",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name"
+   }
+  },
+  {
+   "id": 205,
+   "title": "Online PC faults",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 1,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_pcs_units_failed",
+     "legendFormat": "Failed svc",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "acpc_pcs_backup_errors",
+     "legendFormat": "Backup err",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "C",
+     "expr": "acpc_pcs_unsynced",
+     "legendFormat": "Clock",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "red",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value_and_name"
+   }
+  },
+  {
+   "id": 11,
+   "title": "Print queue",
+   "type": "stat",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 20,
+    "y": 1,
+    "w": 4,
+    "h": 4
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_print_jobs_pending",
+     "legendFormat": "Waiting",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "acpc_print_oldest_pending_seconds",
+     "legendFormat": "Oldest",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Oldest"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 600
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "graphMode": "none",
+    "textMode": "value_and_name"
+   }
+  },
+  {
+   "id": 5,
+   "title": "Active alerts (firing right now)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 5,
+    "w": 24,
+    "h": 7
    },
    "targets": [
     {
      "refId": "A",
      "expr": "ALERTS{alertstate=\"firing\"}",
-     "legendFormat": "",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "left",
+      "filterable": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Severity"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 95
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "critical": {
+            "color": "red",
+            "text": "CRITICAL"
+           },
+           "warning": {
+            "color": "orange",
+            "text": "WARNING"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "displayName": "Severity",
+      "desc": false
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "Value": true,
+       "__name__": true,
+       "alertstate": true,
+       "instance": true,
+       "job": true,
+       "machine": true,
+       "name": true,
+       "state": true,
+       "status": true,
+       "kind": true,
+       "actual": true,
+       "expected": true,
+       "mode": true,
+       "clone": true,
+       "endpoint": true,
+       "mountpoint": true,
+       "pcs": true
+      },
+      "indexByName": {
+       "severity": 0,
+       "alertname": 1,
+       "problem": 2,
+       "desk": 3,
+       "code": 4,
+       "ip": 5,
+       "team": 6,
+       "seat": 7,
+       "vm": 8,
+       "worker": 9,
+       "unit": 10,
+       "backup": 11
+      },
+      "renameByName": {
+       "severity": "Severity",
+       "alertname": "Alert",
+       "problem": "Problem",
+       "desk": "Desk",
+       "code": "PC",
+       "ip": "IP",
+       "team": "Team",
+       "seat": "Seat",
+       "vm": "VM",
+       "worker": "Worker",
+       "unit": "Service / Target",
+       "backup": "Backup"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "row",
+   "title": "Contest PCs — Live Fleet & Triage",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 210,
+   "title": "PCs needing attention (offline or unhealthy)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 13,
+    "w": 24,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "((time() - acpc_pc_last_seen_seconds) * on(machine) group_left(version, teams_version, mode, clone, backup, failed_units) acpc_pc_info) and on(machine) (max by (machine) (acpc_pc_online == 0) or max by (machine) (acpc_pc_failed_units > 0) or max by (machine) (acpc_pc_backup_status{status=~\"restore_failed|backup_failed|restore_degraded|stale|pending|unknown\"}) or max by (machine) (acpc_pc_clock_synced == 0) or max by (machine) (acpc_pc_data_free_mb < 128) or max by (machine) (acpc_pc_available_mb < 200) or max by (machine) (acpc_pc_mode_non_release) or max by (machine) (acpc_pc_cache_incomplete) or max by (machine) (acpc_pc_version_mismatch) or max by (machine) (acpc_pc_wrong_seat))",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "left",
+      "filterable": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last Seen"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 90
+          },
+          {
+           "color": "red",
+           "value": 120
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "displayName": "Last Seen",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true,
+       "vm": true,
+       "machine": true
+      },
+      "indexByName": {
+       "desk": 0,
+       "code": 1,
+       "ip": 2,
+       "Value": 3,
+       "team": 4,
+       "seat": 5,
+       "backup": 6,
+       "failed_units": 7,
+       "mode": 8,
+       "clone": 9,
+       "version": 10,
+       "teams_version": 11
+      },
+      "renameByName": {
+       "desk": "Desk",
+       "code": "PC",
+       "ip": "IP",
+       "Value": "Last Seen",
+       "team": "Team",
+       "seat": "Seat",
+       "backup": "Backup",
+       "failed_units": "Failed Services",
+       "mode": "Mode",
+       "clone": "Cache",
+       "version": "Image",
+       "teams_version": "Roster"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 211,
+   "title": "All contest PCs (live fleet)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 19,
+    "w": 24,
+    "h": 9
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_pc_info * on(machine) group_left() acpc_pc_online",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "max by (machine) (time() - acpc_pc_last_seen_seconds)",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "C",
+     "expr": "max by (machine) (acpc_pc_data_free_mb)",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "D",
+     "expr": "max by (machine) (acpc_pc_available_mb)",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "E",
+     "expr": "max by (machine) (acpc_pc_clock_synced)",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "left",
+      "filterable": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Status"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 90
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "color": "red",
+            "text": "OFFLINE"
+           },
+           "1": {
+            "color": "green",
+            "text": "ONLINE"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last Seen"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "custom.width",
+        "value": 90
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Data Free"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "mbytes"
+       },
+       {
+        "id": "custom.width",
+        "value": 95
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "red",
+           "value": null
+          },
+          {
+           "color": "green",
+           "value": 128
+          }
+         ]
+        }
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "RAM Free"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "mbytes"
+       },
+       {
+        "id": "custom.width",
+        "value": 95
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Clock"
+      },
+      "properties": [
+       {
+        "id": "custom.width",
+        "value": 85
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "color": "red",
+            "text": "UNSYNCED"
+           },
+           "1": {
+            "color": "green",
+            "text": "OK"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "displayName": "Status",
+      "desc": false
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "joinByField",
+     "options": {
+      "byField": "machine",
+      "mode": "outer"
+     }
+    },
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "Time 1": true,
+       "Time 2": true,
+       "Time 3": true,
+       "Time 4": true,
+       "Time 5": true,
+       "__name__": true,
+       "instance": true,
+       "job": true,
+       "vm": true,
+       "machine": true
+      },
+      "indexByName": {
+       "desk": 0,
+       "code": 1,
+       "Value #A": 2,
+       "Value #B": 3,
+       "ip": 4,
+       "team": 5,
+       "seat": 6,
+       "backup": 7,
+       "failed_units": 8,
+       "Value #C": 9,
+       "Value #D": 10,
+       "Value #E": 11,
+       "mode": 12,
+       "clone": 13,
+       "version": 14,
+       "teams_version": 15
+      },
+      "renameByName": {
+       "desk": "Desk",
+       "code": "PC",
+       "Value #A": "Status",
+       "Value #B": "Last Seen",
+       "ip": "IP",
+       "team": "Team",
+       "seat": "Seat",
+       "backup": "Backup",
+       "failed_units": "Failed Services",
+       "Value #C": "Data Free",
+       "Value #D": "RAM Free",
+       "Value #E": "Clock",
+       "mode": "Mode",
+       "clone": "Cache",
+       "version": "Image",
+       "teams_version": "Roster"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 212,
+   "title": "Waiting desks (mapped, never reported)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 28,
+    "w": 8,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_pc_waiting",
+     "instant": true,
+     "format": "table",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -172,17 +1079,249 @@
    },
    "transformations": [
     {
-     "id": "labelsToFields",
-     "options": {}
-    },
-    {
      "id": "organize",
      "options": {
       "excludeByName": {
        "Time": true,
        "Value": true,
        "__name__": true,
-       "alertstate": true
+       "instance": true,
+       "job": true,
+       "vm": true
+      },
+      "indexByName": {
+       "desk": 0,
+       "code": 1
+      },
+      "renameByName": {
+       "desk": "Desk",
+       "code": "PC / Code"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "title": "PCs online vs offline",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 8,
+    "y": 28,
+    "w": 8,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_pcs{state=\"heard\"}",
+     "legendFormat": "online",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    },
+    {
+     "refId": "B",
+     "expr": "acpc_pcs{state=\"silent\"}",
+     "legendFormat": "offline",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "offline"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "fixedColor": "red",
+         "mode": "fixed"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {}
+  },
+  {
+   "id": 15,
+   "title": "Fullest team backups (top 10)",
+   "type": "bargauge",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 16,
+    "y": 28,
+    "w": 8,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "topk(10, acpc_backup_team_used_bytes / acpc_backup_team_size_bytes)",
+     "legendFormat": "{{team}}",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 0.75
+       },
+       {
+        "color": "red",
+        "value": 0.9
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "gradient"
+   }
+  },
+  {
+   "id": 300,
+   "type": "row",
+   "title": "Judging & Judgehosts (SLO: queue p95 <= 30 s, verdict p95 <= 60 s)",
+   "collapsed": false,
+   "gridPos": {
+    "x": 0,
+    "y": 34,
+    "w": 24,
+    "h": 1
+   },
+   "panels": []
+  },
+  {
+   "id": 220,
+   "title": "Judgehost poll age (per worker)",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 35,
+    "w": 8,
+    "h": 7
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "time() - acpc_judge_last_poll_seconds",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Poll Age"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 30
+          },
+          {
+           "color": "red",
+           "value": 60
+          }
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "displayName": "Poll Age",
+      "desc": true
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true,
+       "vm": true
+      },
+      "indexByName": {
+       "worker": 0,
+       "Value": 1
+      },
+      "renameByName": {
+       "worker": "Worker",
+       "Value": "Poll Age"
       }
      }
     }
@@ -190,17 +1329,17 @@
   },
   {
    "id": 6,
-   "title": "Judge queue",
+   "title": "Judge queue (queued vs judging)",
    "type": "timeseries",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 0,
-    "y": 5,
-    "w": 12,
-    "h": 8
+    "x": 8,
+    "y": 35,
+    "w": 10,
+    "h": 7
    },
    "targets": [
     {
@@ -229,29 +1368,28 @@
    "options": {}
   },
   {
-   "id": 101,
-   "title": "Judgehosts reporting within 60 s",
+   "id": 4,
+   "title": "DOMjudge teams logged in",
    "type": "stat",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 12,
-    "y": 9,
-    "w": 12,
-    "h": 4
+    "x": 18,
+    "y": 35,
+    "w": 6,
+    "h": 3
    },
    "targets": [
     {
      "refId": "A",
-     "expr": "sum(time() - acpc_judge_last_poll_seconds <= bool 60)",
-     "legendFormat": "reporting"
-    },
-    {
-     "refId": "B",
-     "expr": "count(acpc_judge_last_poll_seconds)",
-     "legendFormat": "expected"
+     "expr": "sum(domjudge_teams_logged_in)",
+     "instant": true,
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
     }
    ],
    "fieldConfig": {
@@ -259,193 +1397,28 @@
     "overrides": []
    },
    "options": {
-    "textMode": "value_and_name"
+    "graphMode": "none"
    }
   },
   {
-   "id": 7,
-   "type": "row",
-   "title": "Contest PCs and printing",
-   "collapsed": false,
-   "gridPos": {
-    "x": 0,
-    "y": 13,
-    "w": 24,
-    "h": 1
-   },
-   "panels": []
-  },
-  {
-   "id": 8,
-   "title": "PCs heard (12 min)",
+   "id": 26,
+   "title": "Last DOMjudge DB backup age",
    "type": "stat",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 0,
-    "y": 14,
-    "w": 4,
+    "x": 18,
+    "y": 38,
+    "w": 6,
     "h": 4
    },
    "targets": [
     {
      "refId": "A",
-     "expr": "acpc_pcs{state=\"heard\"}",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 9,
-   "title": "PCs silent",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 4,
-    "y": 14,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_pcs{state=\"silent\"}",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 10,
-   "title": "PC clocks unsynchronised",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 14,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_pcs_unsynced",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 11,
-   "title": "Print jobs waiting",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 14,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_print_jobs_pending",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 12,
-   "title": "Oldest print job",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 14,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_print_oldest_pending_seconds",
-     "legendFormat": "",
+     "expr": "time() - acpc_judge_backup_timestamp_seconds",
+     "instant": true,
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -464,49 +1437,25 @@
        },
        {
         "color": "orange",
-        "value": 600
+        "value": 1200
+       },
+       {
+        "color": "red",
+        "value": 1500
        }
       ]
      }
     },
     "overrides": []
    },
-   "options": {}
+   "options": {
+    "colorMode": "background",
+    "graphMode": "none"
+   }
   },
   {
-   "id": 13,
-   "title": "PCs by image",
-   "type": "piechart",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 20,
-    "y": 14,
-    "w": 4,
-    "h": 4
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_pcs_by_image",
-     "legendFormat": "{{version}}",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 14,
-   "title": "PCs heard",
+   "id": 24,
+   "title": "Oldest initial submission waiting",
    "type": "timeseries",
    "datasource": {
     "type": "prometheus",
@@ -514,55 +1463,15 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 18,
+    "y": 42,
     "w": 12,
-    "h": 7
+    "h": 6
    },
    "targets": [
     {
      "refId": "A",
-     "expr": "acpc_pcs{state=\"heard\"}",
-     "legendFormat": "heard",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    },
-    {
-     "refId": "B",
-     "expr": "acpc_pcs{state=\"silent\"}",
-     "legendFormat": "silent",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 15,
-   "title": "Fullest team backups",
-   "type": "bargauge",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 12,
-    "y": 18,
-    "w": 12,
-    "h": 7
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "topk(10, acpc_backup_team_used_bytes / acpc_backup_team_size_bytes)",
-     "legendFormat": "{{team}}",
+     "expr": "acpc_judge_oldest_wait_seconds",
+     "legendFormat": "oldest wait",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -571,42 +1480,213 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "percentunit",
-     "min": 0,
-     "max": 1,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 0.9
-       }
-      ]
-     }
+     "unit": "s"
     },
     "overrides": []
    },
-   "options": {
-    "orientation": "horizontal",
-    "displayMode": "gradient"
-   }
+   "options": {}
+  },
+  {
+   "id": 25,
+   "title": "Verdict p95 (last 5 min)",
+   "type": "timeseries",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 42,
+    "w": 12,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "acpc_judge_verdict_p95_seconds and acpc_judge_verdict_count > 0",
+     "legendFormat": "verdict p95",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {}
   },
   {
    "id": 16,
    "type": "row",
-   "title": "Servers",
+   "title": "Servers (vm.acm1–5) & Services",
    "collapsed": false,
    "gridPos": {
     "x": 0,
-    "y": 25,
+    "y": 48,
     "w": 24,
     "h": 1
    },
    "panels": []
+  },
+  {
+   "id": 230,
+   "title": "Core VM services",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 0,
+    "y": 49,
+    "w": 12,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "node_systemd_unit_state{name=~\"(rest-server|acpc-api|acpc-backup-mounts|docker|chrony)\\\\.service\",state=\"active\"}",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Status"
+      },
+      "properties": [
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "color": "red",
+            "text": "DOWN"
+           },
+           "1": {
+            "color": "green",
+            "text": "ACTIVE"
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "sortBy": [
+     {
+      "displayName": "Status",
+      "desc": false
+     }
+    ]
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true,
+       "state": true,
+       "type": true
+      },
+      "indexByName": {
+       "vm": 0,
+       "name": 1,
+       "Value": 2
+      },
+      "renameByName": {
+       "vm": "VM",
+       "name": "Service",
+       "Value": "Status"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": 231,
+   "title": "Failed VM systemd units",
+   "type": "table",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "gridPos": {
+    "x": 12,
+    "y": 49,
+    "w": 12,
+    "h": 6
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "expr": "node_systemd_unit_state{state=\"failed\"} == 1",
+     "instant": true,
+     "format": "table",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     }
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "Value": true,
+       "__name__": true,
+       "instance": true,
+       "job": true,
+       "state": true,
+       "type": true
+      },
+      "indexByName": {
+       "vm": 0,
+       "name": 1
+      },
+      "renameByName": {
+       "vm": "VM",
+       "name": "Failed Unit"
+      }
+     }
+    }
+   ]
   },
   {
    "id": 17,
@@ -618,9 +1698,9 @@
    },
    "gridPos": {
     "x": 0,
-    "y": 26,
+    "y": 55,
     "w": 8,
-    "h": 8
+    "h": 7
    },
    "targets": [
     {
@@ -651,9 +1731,9 @@
    },
    "gridPos": {
     "x": 8,
-    "y": 26,
+    "y": 55,
     "w": 8,
-    "h": 8
+    "h": 7
    },
    "targets": [
     {
@@ -684,9 +1764,9 @@
    },
    "gridPos": {
     "x": 16,
-    "y": 26,
+    "y": 55,
     "w": 8,
-    "h": 8
+    "h": 7
    },
    "targets": [
     {
@@ -708,37 +1788,6 @@
    "options": {}
   },
   {
-   "id": 20,
-   "title": "Load (5 min)",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 34,
-    "w": 8,
-    "h": 8
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "node_load5",
-     "legendFormat": "{{vm}}",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
    "id": 21,
    "title": "Network in",
    "type": "timeseries",
@@ -747,10 +1796,10 @@
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 8,
-    "y": 34,
+    "x": 0,
+    "y": 62,
     "w": 8,
-    "h": 8
+    "h": 6
    },
    "targets": [
     {
@@ -780,10 +1829,10 @@
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 16,
-    "y": 34,
+    "x": 8,
+    "y": 62,
     "w": 8,
-    "h": 8
+    "h": 6
    },
    "targets": [
     {
@@ -806,23 +1855,24 @@
   },
   {
    "id": 23,
-   "title": "Certificates expire in",
+   "title": "TLS certificates expire in",
    "type": "table",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
    },
    "gridPos": {
-    "x": 0,
-    "y": 42,
-    "w": 12,
-    "h": 5
+    "x": 16,
+    "y": 62,
+    "w": 8,
+    "h": 6
    },
    "targets": [
     {
      "refId": "A",
      "expr": "(acpc_cert_expiry_timestamp_seconds - time()) / 86400",
-     "legendFormat": "{{endpoint}}",
+     "instant": true,
+     "format": "table",
      "datasource": {
       "type": "prometheus",
       "uid": "prometheus"
@@ -835,205 +1885,31 @@
     },
     "overrides": []
    },
-   "options": {}
-  },
-  {
-   "id": 24,
-   "title": "Oldest initial submission waiting",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
+   "options": {
+    "showHeader": true
    },
-   "gridPos": {
-    "x": 0,
-    "y": 47,
-    "w": 8,
-    "h": 6
-   },
-   "targets": [
+   "transformations": [
     {
-     "refId": "A",
-     "expr": "acpc_judge_oldest_wait_seconds",
-     "legendFormat": "Oldest initial submission waiting",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
+     "id": "organize",
+     "options": {
+      "excludeByName": {
+       "Time": true,
+       "__name__": true,
+       "instance": true,
+       "job": true,
+       "vm": true
+      },
+      "indexByName": {
+       "endpoint": 0,
+       "Value": 1
+      },
+      "renameByName": {
+       "endpoint": "Endpoint",
+       "Value": "Days Left"
+      }
      }
     }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s"
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 25,
-   "title": "Verdict p95, last 5 min",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 47,
-    "w": 8,
-    "h": 6
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_judge_verdict_p95_seconds and acpc_judge_verdict_count > 0",
-     "legendFormat": "Verdict p95, last 5 min",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s"
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 26,
-   "title": "Last judge backup age",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 47,
-    "w": 8,
-    "h": 6
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "time() - acpc_judge_backup_timestamp_seconds",
-     "legendFormat": "Last judge backup age",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s"
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 27,
-   "title": "PC backup or restore errors",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 0,
-    "y": 53,
-    "w": 8,
-    "h": 6
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_pcs_backup_errors",
-     "legendFormat": "PC backup or restore errors",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 28,
-   "title": "PC backups pending",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 8,
-    "y": 53,
-    "w": 8,
-    "h": 6
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_pcs_backup_pending",
-     "legendFormat": "PC backups pending",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "options": {}
-  },
-  {
-   "id": 29,
-   "title": "PCs low on local data space",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "prometheus"
-   },
-   "gridPos": {
-    "x": 16,
-    "y": 53,
-    "w": 8,
-    "h": 6
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "acpc_pcs_data_low",
-     "legendFormat": "PCs low on local data space",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "prometheus"
-     }
-    }
-   ],
-   "fieldConfig": {
-    "defaults": {
-     "unit": "short"
-    },
-    "overrides": []
-   },
-   "options": {}
+   ]
   }
  ]
 }

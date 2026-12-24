@@ -26,13 +26,22 @@ from pathlib import Path
 
 RECORDS = "/var/lib/acpc-api/records.jsonl"
 EXPECTED = "/etc/acpc-api/expected.json"
-SILENT = 12 * 60        # heartbeats come every 5 minutes
+SILENT = 7 * 60         # fallback for legacy 5-min heartbeats; PCs reporting heartbeat_interval use 2*interval+30
+
+
+def pc_silent_after(p):
+    iv = p.get("heartbeat_interval")
+    if isinstance(iv, int) and 10 <= iv <= 3600:
+        return max(2 * iv + 30, 90)
+    return SILENT
 
 
 def ago(t):
     if not t:
         return "?"
-    s = int(time.time() - t)
+    s = max(0, int(time.time() - t))
+    if s < 60:
+        return f"{s}s"
     return f"{s // 86400}d" if s >= 86400 else f"{s // 3600}h{s % 3600 // 60:02d}" if s >= 3600 else f"{s // 60}m"
 
 
@@ -65,7 +74,8 @@ def pcs(records):
         p["peer"] = r["peer"]
         p["seen_t"] = r["t"]
         p["reported"] = [a.split("/")[0] for a in r.get("addresses", [])]
-        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health"):
+        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health",
+                  "heartbeat_interval"):
             if k in r:
                 p[k] = r[k]
         if r["kind"] == "boot":
@@ -290,14 +300,19 @@ def main():
     now = time.time()
     for p in rows:
         m = p["machine"]
-        if now - (p["seen_t"] or 0) > SILENT:
-            print(f"warning: {m} ({p['peer']}) not heard of for {ago(p['seen_t'])}: off, or no network")
+        who = f"{m} ({p['desk']}, {p['peer']})" if p["desk"] else f"{m} ({p['peer']})"
+        if now - (p["seen_t"] or 0) > pc_silent_after(p):
+            print(f"warning: {who} not heard of for {ago(p['seen_t'])}: off, or no network")
             continue
         health = p.get("health", {})
         if health.get("backup") not in (None, "ok", "starting"):
-            print(f"warning: {m} {p['desk']} backup {health['backup']}")
-        if health.get("failed_units") or health.get("data_free_mb", 999) < 128:
-            print(f"warning: {m} {p['desk']} check failed units and disk space: {health}")
+            print(f"warning: {who} backup {health['backup']}")
+        if health.get("failed_unit_names"):
+            print(f"warning: {who} failed units: {', '.join(health['failed_unit_names'])}")
+        elif health.get("failed_units"):
+            print(f"warning: {who} {health['failed_units']} failed unit(s)")
+        if health.get("data_free_mb", 999) < 128:
+            print(f"warning: {who} low local data space: {health['data_free_mb']} MiB free")
         if expected.get("image") and p.get("version") != expected["image"]:
             print(f"warning: {m} ({p['peer']}) runs image {p.get('version', '?')}, expected {expected['image']}")
         if expected.get("teams") and p.get("teams_version") != expected["teams"]:

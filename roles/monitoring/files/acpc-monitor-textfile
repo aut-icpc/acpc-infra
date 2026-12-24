@@ -15,7 +15,9 @@ def main(out_dir, endpoints):
     lines = ["# HELP acpc_backup_team_used_bytes Bytes used in a team's backup filesystem.",
              "# TYPE acpc_backup_team_used_bytes gauge",
              "# HELP acpc_backup_team_size_bytes Size of a team's backup filesystem.",
-             "# TYPE acpc_backup_team_size_bytes gauge"]
+             "# TYPE acpc_backup_team_size_bytes gauge",
+             "# HELP acpc_backup_team_mounted 1 if a team's backup filesystem is mounted, 0 otherwise.",
+             "# TYPE acpc_backup_team_mounted gauge"]
     try:
         teams = sorted(os.listdir(DATA))
     except OSError:
@@ -25,7 +27,9 @@ def main(out_dir, endpoints):
         path = os.path.join(DATA, team)
         if not os.path.ismount(path):
             not_mounted += 1
+            lines.append(f'acpc_backup_team_mounted{{team="{team}"}} 0')
             continue
+        lines.append(f'acpc_backup_team_mounted{{team="{team}"}} 1')
         st = os.statvfs(path)
         size, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
         lines += [f'acpc_backup_team_used_bytes{{team="{team}"}} {size - free}',

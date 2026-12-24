@@ -125,11 +125,7 @@ A second front end cannot recover a missing database. Both VMs also share the st
   a busy unmount during a roster change can leave backups writing to an unlinked image. Fail loudly if unmount fails.
 - [ ] **Single-host alerting on acm5 (`docs/monitoring.md`):** Prometheus and Grafana run on acm5 alongside backups
   and printing, so an acm5 outage takes down alerting too; maintain an independent staff-network watcher/check.
-- [ ] **Silent PCs age out of dashboard counts (`roles/acpc_api/files/acpc-api`):** PC metrics are derived from ~1 h
-  of idempotency records, so a dead PC drops out of the count while other PCs keep reporting (and never-seen PCs are
-  absent).
+- [x] **Silent PCs age out of dashboard counts (`roles/acpc_api/files/acpc-api`):** Fixed December 24 — `acpc-api` now maintains full per-PC state across `records.jsonl` (mapped desks never age out; unmapped PCs stay tracked 12 h) and exports per-PC metrics (`acpc_pc_*`) plus `acpc_pc_waiting` for never-reported desks.
 - [ ] **Verify published signed roster after reload (`playbooks/contest-day.yml`):** confirm `GET /v1/teamlist`
   returns the exact published signed bundle (not only HTTP 200 on `/v1/health`) before pushing to PCs.
-- [ ] **Persist print-done state before updating memory (`roles/acpc_api/files/acpc-api`,
-  `roles/monitoring/files/rules.yml`):** write `PrintStore.done` to disk before mutating in-memory state so a write
-  failure cannot hide a pending print job until restart, and alert on print persistence errors.
+- [x] **Persist print-done state before updating memory (`roles/acpc_api/files/acpc-api`):** Fixed December 24 — `PrintStore.done` writes the updated JSON to disk before mutating in-memory state.

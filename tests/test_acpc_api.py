@@ -515,3 +515,51 @@ class MetricsTests(PrintTests):
         self.assertIn('acpc_pcs{state="silent"} 1', text)
         self.assertIn("acpc_pcs_unsynced 1", text)
         self.assertIn('acpc_pcs_by_image{version="v2"} 1', text)
+
+    def test_per_pc_metrics_fast_threshold_and_suppression(self):
+        store = api.Store(os.path.join(self.dir, "r4.jsonl"))
+        (Path(self.dir) / "locations.json").write_text(json.dumps({
+            "111111": "R01-D01",
+            "222222": "R01-D02",
+            "333333": "R01-D03",
+        }))
+        exp = Path(self.dir) / "expected.json"
+        exp.write_text(json.dumps({"image": "v2", "teams": "t2"}))
+        # PC 1: updated 45s heartbeat -> 120s silent threshold; goes silent at 150s with prior failed unit & backup error
+        store.add("acpc-pc", "p1", {
+            "machine": "aaaaaa111111", "kind": "heartbeat", "peer": "198.18.1.11",
+            "version": "v2", "teams_version": "t2", "mode": "release", "clone": "complete", "pcdata": True,
+            "team": "team01", "location": "R01-D01", "heartbeat_interval": 45,
+            "clock": {"synced": False, "offset": 3.5},
+            "health": {"failed_units": 1, "failed_unit_names": ["nginx.service"], "backup": "backup_failed",
+                       "data_free_mb": 50, "available_mb": 100},
+        })
+        # PC 2: online with failed systemd unit name, wrong image, and low disk
+        store.add("acpc-pc", "p2", {
+            "machine": "bbbbbb222222", "kind": "heartbeat", "peer": "198.18.1.12",
+            "version": "v1", "teams_version": "t2", "mode": "release", "clone": "complete", "pcdata": True,
+            "team": "team02", "location": "R01-D09", "heartbeat_interval": 45,
+            "clock": {"synced": True, "offset": 0.002},
+            "health": {"failed_units": 1, "failed_unit_names": ["container-devdocs.service"], "backup": "ok",
+                       "data_free_mb": 64, "available_mb": 2048},
+        })
+        # Age PC 1 by 150s (> 120s threshold for 45s heartbeat, even though < 420s legacy threshold)
+        store.seen["acpc-pc", "p1"]["t"] -= 150
+        text = api.metrics(store, None, expected_path=str(exp))
+        # PC 1 is silent (online=0) with desk R01-D01 and its secondary health alerts are suppressed!
+        self.assertIn('acpc_pc_online{desk="R01-D01",code="111111",machine="aaaaaa111111",ip="198.18.1.11",team="team01",seat="R01-D01"} 0', text)
+        self.assertIn('acpc_pc_silent_threshold_seconds{desk="R01-D01",code="111111",machine="aaaaaa111111",ip="198.18.1.11",team="team01",seat="R01-D01"} 120', text)
+        self.assertNotIn('acpc_pc_failed_unit{desk="R01-D01"', text)
+        self.assertNotIn('acpc_pc_backup_status{desk="R01-D01"', text)
+        # PC 2 is online (online=1) and exposes exact failed unit, version mismatch, and wrong seat
+        self.assertIn('acpc_pc_online{desk="R01-D02",code="222222",machine="bbbbbb222222",ip="198.18.1.12",team="team02",seat="R01-D09"} 1', text)
+        self.assertIn('acpc_pc_failed_unit{desk="R01-D02",code="222222",machine="bbbbbb222222",ip="198.18.1.12",team="team02",unit="container-devdocs.service"} 1', text)
+        self.assertIn('acpc_pc_version_mismatch{desk="R01-D02",code="222222",machine="bbbbbb222222",ip="198.18.1.12",team="team02",kind="image",actual="v1",expected="v2"} 1', text)
+        self.assertIn('acpc_pc_wrong_seat{desk="R01-D02",code="222222",machine="bbbbbb222222",ip="198.18.1.12",team="team02",seat="R01-D09"} 1', text)
+        # PC 3 is mapped in locations.json but never reported -> waiting
+        self.assertIn('acpc_pc_waiting{code="333333",desk="R01-D03"} 1', text)
+        # Mapped PC 1 does NOT vanish even after > 1 hour (fixes the 1-hour vanish bug)
+        store.seen["acpc-pc", "p1"]["t"] -= 5000
+        text_later = api.metrics(store, None, expected_path=str(exp))
+        self.assertIn('acpc_pc_online{desk="R01-D01"', text_later)
+        self.assertIn('acpc_pcs{state="silent"} 1', text_later)

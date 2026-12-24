@@ -2,6 +2,9 @@
 # docs/acpc-api.md): boot, login and heartbeat records, over HTTPS. Port 8631 is the image's api_endpoint.
 acpc_api_listen_address: "{{ ansible_host }}"
 acpc_api_port: 8631
+# Fallback silence threshold (seconds) for legacy PCs that do not report heartbeat_interval (5-min timer).
+# Updated PCs report their own heartbeat_interval (45 s) and automatically use 2*interval+30 = 120 s (2 min).
+acpc_api_silent_after: 420
 # Who may reach it (ufw, when active): the contest network (contest_network in inventory/hosts.yml).
 acpc_api_allow_from: "{{ contest_network }}"
 # Printing (docs/control.md, "Printing"; decided 2026-12-10): DOMjudge's acpc-print posts jobs here with the

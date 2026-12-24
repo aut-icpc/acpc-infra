@@ -1,118 +1,325 @@
-# ACPC's alert rules (docs/monitoring.md). Shown in Grafana's alert list and Prometheus's /alerts; where alerts
-# are sent is not decided (docs/readiness.md). Thresholds come from docs/capacity.md where they can.
+# ACPC alert rules (docs/monitoring.md).
+# Every alert carries identifying labels (desk, code, ip, team, vm, worker, unit, backup) plus a concise
+# `problem` label so both Grafana's Active Alerts table and Prometheus/Grafana Alerting identify the exact
+# PC, VM, worker or service immediately without requiring SSH first.
+# Offline contest PCs suppress secondary PC health metrics in acpc-api so a disconnected PC fires only ContestPCSilent.
 groups:
-  - name: acpc
+  - name: acpc-servers
     rules:
       - alert: TargetDown
         expr: up == 0
+        for: 30s
+        labels:
+          severity: critical
+          problem: "Scrape target unreachable"
+          unit: "{{ $labels.job }}"
+        annotations:
+          summary: "{{ $labels.job }} on {{ $labels.vm }} does not answer"
+          description: "Prometheus cannot scrape {{ $labels.job }} on {{ $labels.vm }} ({{ $labels.instance }})."
+
+      - alert: CriticalServiceDown
+        # Covers stopped, failed, or crash-looping core services across VMs (excluded from UnitFailed to avoid duplicates).
+        expr: node_systemd_unit_state{name=~"(rest-server|acpc-api|acpc-backup-mounts|docker|chrony)\\.service",state="active"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          problem: "Critical VM service not active"
+          unit: "{{ $labels.name }}"
+        annotations:
+          summary: "{{ $labels.vm }}: {{ $labels.name }} is not running"
+          description: "Critical service {{ $labels.name }} on {{ $labels.vm }} is not active. Check `systemctl status {{ $labels.name }}`."
+
+      - alert: UnitFailed
+        expr: node_systemd_unit_state{state="failed",name!~"(rest-server|acpc-api|acpc-backup-mounts|docker|chrony)\\.service"} == 1
+        for: 30s
+        labels:
+          severity: warning
+          problem: "VM systemd unit failed"
+          unit: "{{ $labels.name }}"
+        annotations:
+          summary: "{{ $labels.vm }}: {{ $labels.name }} failed"
+          description: "Systemd unit {{ $labels.name }} is in failed state on {{ $labels.vm }}. Check `systemctl status {{ $labels.name }}`."
+
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|vfat",mountpoint!~"/srv/acpc-backup/data/.+"} / node_filesystem_size_bytes < 0.10
+        for: 1m
+        labels:
+          severity: critical
+          problem: "VM disk under 10% free"
+          unit: "{{ $labels.mountpoint }}"
+        annotations:
+          summary: "{{ $labels.vm }} {{ $labels.mountpoint }}: {{ $value | humanizePercentage }} free"
+          description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.vm }} has less than 10% free space."
+
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
         for: 2m
-        labels: {severity: critical}
-        annotations: {summary: "{{ $labels.job }} on {{ $labels.vm }} does not answer"}
+        labels:
+          severity: warning
+          problem: "VM memory under 10% available"
+        annotations:
+          summary: "{{ $labels.vm }}: {{ $value | humanizePercentage }} memory available"
+          description: "Available RAM on {{ $labels.vm }} has stayed below 10% for 2 minutes."
+
+      - alert: ClockNotSynchronised
+        expr: node_timex_sync_status == 0 or abs(node_timex_offset_seconds) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+          problem: "VM clock unsynchronised or offset > 0.5 s"
+        annotations:
+          summary: "{{ $labels.vm }}: clock not synchronised or offset > 0.5 s"
+          description: "Chrony on {{ $labels.vm }} is unsynchronised or offset exceeds 0.5 s. Check `chronyc tracking`."
+
+      - alert: TeamBackupNearlyFull
+        expr: acpc_backup_team_used_bytes / acpc_backup_team_size_bytes > 0.90
+        for: 2m
+        labels:
+          severity: warning
+          problem: "Team server backup > 90% full"
+        annotations:
+          summary: "Team {{ $labels.team }} server backup is {{ $value | humanizePercentage }} full"
+          description: "Team {{ $labels.team }}'s XFS backup image on vm.acm5 is over 90% full (acpc-backup-admin status)."
+
+      - alert: TeamBackupNotMounted
+        expr: acpc_backup_team_mounted == 0
+        for: 1m
+        labels:
+          severity: critical
+          problem: "Team server backup not mounted"
+        annotations:
+          summary: "Team {{ $labels.team }} backup filesystem is not mounted on vm.acm5"
+          description: "Team {{ $labels.team }} has no mounted backup filesystem on vm.acm5. Check `sudo acpc-backup-admin status`."
+
+      - alert: PrintJobWaiting
+        expr: acpc_print_oldest_pending_seconds > 600
+        for: 0s
+        labels:
+          severity: warning
+          problem: "Print job waiting > 10 min"
+        annotations:
+          summary: "Oldest print job waiting {{ $value | humanizeDuration }} (https://vm.acm5:8631/print)"
+          description: "A team print job has been waiting over 10 minutes on the manual print queue."
+
+      - alert: CertificateExpiring
+        expr: acpc_cert_expiry_timestamp_seconds - time() < 30 * 86400
+        for: 0s
+        labels:
+          severity: warning
+          problem: "TLS certificate expires < 30 d"
+          unit: "{{ $labels.endpoint }}"
+        annotations:
+          summary: "{{ $labels.endpoint }} certificate expires in {{ $value | humanizeDuration }}"
+          description: "Renew {{ $labels.endpoint }} certificate via acpc-pki (`./pki.sh check 30`)."
+
+  - name: acpc-judging
+    rules:
       - alert: JudgeMetricsMissing
         expr: absent(acpc_judge_sample_seconds) or time() - acpc_judge_sample_seconds > 45
         for: 30s
-        labels: {severity: critical}
-        annotations: {summary: "DOMjudge queue and worker metrics are missing or stale"}
+        labels:
+          severity: critical
+          problem: "DOMjudge queue/worker metrics stale"
+        annotations:
+          summary: "DOMjudge queue and worker metrics are missing or stale"
+          description: "Check `systemctl status acpc-judge-metrics.timer` and `journalctl -u acpc-judge-metrics` on vm.acm1."
+
       - alert: JudgehostSilent
         expr: time() - acpc_judge_last_poll_seconds > 60
         for: 30s
-        labels: {severity: critical}
-        annotations: {summary: "{{ $labels.worker }} is missing, disabled or has stopped polling"}
+        labels:
+          severity: critical
+          problem: "Judgehost stopped polling (> 60 s)"
+        annotations:
+          summary: "Judgehost {{ $labels.worker }} silent ({{ $value | humanizeDuration }} since poll)"
+          description: "{{ $labels.worker }} is missing, disabled, or has stopped polling. Inspect active tasks then run `playbooks/domjudge-recover.yml`."
+
       - alert: JudgingStalled
         expr: sum(acpc_judge_queued) > 0 and sum(acpc_judge_active) == 0
-        for: 2m
-        labels: {severity: critical}
-        annotations: {summary: "Submissions are queued but nothing is judging: are the judgehosts up?"}
-      - alert: JudgeQueueLong
-        # docs/capacity.md: the rush SLO is a queue wait p95 <= 30 s; at ~10-20 s a judging, a queue longer
-        # than the daemons can clear in 30 s breaks it
-        expr: sum(acpc_judge_queued) > 12
         for: 1m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $value }} submissions waiting for a judgehost (SLO: wait p95 <= 30 s)"}
+        labels:
+          severity: critical
+          problem: "Submissions queued, nothing judging"
+        annotations:
+          summary: "{{ $value }} submission(s) queued but 0 active judgings"
+          description: "Submissions are waiting in the queue while no judgehost is actively judging."
+
+      - alert: JudgeQueueLong
+        # Mutually exclusive with JudgeQueueBreach (> 30) so one backlog fires one alert.
+        expr: sum(acpc_judge_queued) > 12 and sum(acpc_judge_queued) <= 30
+        for: 30s
+        labels:
+          severity: warning
+          problem: "Judge queue > 12 (SLO risk)"
+        annotations:
+          summary: "{{ $value }} submissions waiting (SLO: queue wait p95 <= 30 s)"
+          description: "Queue depth exceeded 12 waiting submissions."
+
       - alert: JudgeQueueBreach
         expr: sum(acpc_judge_queued) > 30
-        for: 1m
-        labels: {severity: critical}
-        annotations: {summary: "{{ $value }} submissions waiting: verdicts take minutes (docs/capacity.md, R9 runbook)"}
-      - alert: DiskAlmostFull
-        expr: node_filesystem_avail_bytes{fstype=~"ext4|xfs|vfat",mountpoint!~"/srv/acpc-backup/data/.+"} / node_filesystem_size_bytes < 0.10
-        for: 5m
-        labels: {severity: critical}
-        annotations: {summary: "{{ $labels.vm }} {{ $labels.mountpoint }}: under 10% free"}
-      - alert: MemoryLow
-        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
-        for: 5m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $labels.vm }}: under 10% of its memory available"}
-      - alert: ClockNotSynchronised
-        expr: node_timex_sync_status == 0 or abs(node_timex_offset_seconds) > 0.5
-        for: 10m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $labels.vm }}: clock not synchronised or off by more than 0.5 s"}
-      - alert: UnitFailed
-        expr: node_systemd_unit_state{state="failed"} == 1
-        for: 5m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $labels.vm }}: {{ $labels.name }} failed"}
-      - alert: ControlServiceDown
-        # UnitFailed misses a unit that was stopped and not started again, or one that keeps restarting
-        expr: node_systemd_unit_state{name=~"(rest-server|acpc-api|acpc-backup-mounts)\\.service",state="active"} == 0
-        for: 1m
-        labels: {severity: critical}
-        annotations: {summary: "{{ $labels.vm }}: {{ $labels.name }} is not running"}
-      - alert: TeamBackupNearlyFull
-        expr: acpc_backup_team_used_bytes / acpc_backup_team_size_bytes > 0.9
-        for: 10m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $labels.team }}'s backup filesystem is over 90% full"}
-      - alert: TeamBackupNotMounted
-        expr: acpc_backup_teams_not_mounted > 0
-        for: 5m
-        labels: {severity: critical}
-        annotations: {summary: "{{ $value }} team(s) have no backups on vm.acm5: a filesystem is not mounted (acpc-backup-admin status)"}
-      - alert: ContestPCsSilent
-        expr: acpc_pcs{state="silent"} > 0
-        for: 5m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $value }} contest PC(s) silent for over 12 minutes (sudo acpc-pcs on vm.acm5)"}
-      - alert: ContestPCClocks
-        expr: acpc_pcs_unsynced > 0
-        for: 10m
-        labels: {severity: warning}
-        annotations: {summary: "{{ $value }} contest PC(s) with an unsynchronised clock"}
-      - alert: PrintJobWaiting
-        expr: acpc_print_oldest_pending_seconds > 600
-        labels: {severity: warning}
-        annotations: {summary: "A print job has waited over 10 minutes (https://vm.acm5:8631/print)"}
-      - alert: CertificateExpiring
-        expr: acpc_cert_expiry_timestamp_seconds - time() < 30 * 86400
-        labels: {severity: warning}
-        annotations: {summary: "The {{ $labels.endpoint }} certificate expires within 30 days (acpc-pki pki.sh check)"}
-      - alert: ContestBackupError
-        expr: acpc_pcs_backup_errors > 0
-        labels: {severity: critical}
-        annotations: {summary: "Check failed restores or backups immediately with sudo acpc-pcs"}
-      - alert: ContestBackupsPending
-        expr: acpc_pcs_backup_pending > 0
-        for: 6m
-        labels: {severity: warning}
-        annotations: {summary: "Contest PCs still have unsent backups. Check acpc-pcs."}
-      - alert: ContestPCHealth
-        expr: acpc_pcs_data_low > 0 or acpc_pcs_units_failed > 0
-        labels: {severity: warning}
-        annotations: {summary: "Check PC data space and failed units with sudo acpc-pcs"}
-      - alert: JudgeBackupStale
-        expr: absent(acpc_judge_backup_timestamp_seconds) or time() - acpc_judge_backup_timestamp_seconds > 1500
-        for: 2m
-        labels: {severity: critical}
-        annotations: {summary: "No completed DOMjudge backup in the last 25 minutes"}
+        for: 30s
+        labels:
+          severity: critical
+          problem: "Judge queue > 30 (SLO breach)"
+        annotations:
+          summary: "{{ $value }} submissions waiting: verdicts taking minutes (docs/capacity.md R9)"
+          description: "Queue depth exceeded 30 waiting submissions. Follow the R9 breach runbook."
+
       - alert: JudgeOldestWait
         expr: acpc_judge_oldest_wait_seconds > 60
-        labels: {severity: critical}
-        annotations: {summary: "An initial submission has waited more than one minute"}
+        for: 0s
+        labels:
+          severity: critical
+          problem: "Submission waited > 60 s"
+        annotations:
+          summary: "Oldest waiting submission: {{ $value | humanizeDuration }}"
+          description: "An initial submission has waited over 60 seconds in the queue."
+
       - alert: JudgeVerdictsSlow
         expr: acpc_judge_verdict_p95_seconds > 60 and acpc_judge_verdict_count >= 5
         for: 30s
-        labels: {severity: warning}
-        annotations: {summary: "Initial verdict p95 over one minute in the last five minutes"}
+        labels:
+          severity: warning
+          problem: "Verdict p95 > 60 s (last 5 min)"
+        annotations:
+          summary: "Initial verdict p95 is {{ $value | humanizeDuration }} (last 5 min)"
+          description: "Recent 5-minute verdict p95 exceeds the 60-second opening SLO."
+
+      - alert: JudgeBackupStale
+        expr: absent(acpc_judge_backup_timestamp_seconds) or time() - acpc_judge_backup_timestamp_seconds > 1500
+        for: 1m
+        labels:
+          severity: critical
+          problem: "No DOMjudge DB backup in > 25 min"
+        annotations:
+          summary: "No completed DOMjudge backup in the last 25 minutes"
+          description: "Check `systemctl status domjudge-backup.timer` and `journalctl -u domjudge-backup` on vm.acm1."
+
+  - name: acpc-pcs
+    rules:
+      - alert: ContestPCSilent
+        # Per-PC silence threshold is computed by acpc-api (120 s for 45 s heartbeats, 420 s for legacy 5-min PCs).
+        # Secondary PC health metrics are suppressed while offline, so a disconnected PC fires only this alert.
+        expr: acpc_pc_online == 0
+        for: 0s
+        labels:
+          severity: critical
+          problem: "PC offline / heartbeat missed"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}) offline — team {{ $labels.team }}"
+          description: "Desk {{ $labels.desk }} (PC {{ $labels.code }}, MAC {{ $labels.machine }}, IP {{ $labels.ip }}, team {{ $labels.team }}, seat {{ $labels.seat }}) missed heartbeats. Check cable/power or run `sudo acpc-pcs`."
+
+      - alert: ContestPCUnitFailed
+        # Exclude acpc-backup-sync.service: backup failures/pending have their own state-aware alerts.
+        expr: acpc_pc_failed_unit{unit!="acpc-backup-sync.service"} == 1
+        for: 0s
+        labels:
+          severity: critical
+          problem: "PC service failed"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}): {{ $labels.unit }} failed"
+          description: "Service {{ $labels.unit }} failed on desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}, team {{ $labels.team }})."
+
+      - alert: ContestPCBackupError
+        expr: acpc_pc_backup_status{status=~"restore_failed|backup_failed|restore_degraded|stale|unknown"} == 1
+        for: 0s
+        labels:
+          severity: critical
+          problem: "PC backup/restore error"
+          backup: "{{ $labels.status }}"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, team {{ $labels.team }}): backup {{ $labels.status }}"
+          description: "Backup state is {{ $labels.status }} on desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}, team {{ $labels.team }}, seat {{ $labels.seat }}). Do not turn off or move the team without checking local work."
+
+      - alert: ContestPCBackupPending
+        expr: acpc_pc_backup_status{status="pending"} == 1
+        for: 4m
+        labels:
+          severity: warning
+          problem: "PC backup unsent > 4 min"
+          backup: "pending"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, team {{ $labels.team }}): unsent local backup"
+          description: "Local backup on desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}, team {{ $labels.team }}) has not reached vm.acm5 for > 4 minutes."
+
+      - alert: ContestPCDataLow
+        expr: acpc_pc_data_free_mb < 128
+        for: 1m
+        labels:
+          severity: warning
+          problem: "PC local data < 128 MiB free"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}): {{ $value }} MiB free on pcdata"
+          description: "Local backup/log partition on desk {{ $labels.desk }} (PC {{ $labels.code }}, team {{ $labels.team }}) has only {{ $value }} MiB free."
+
+      - alert: ContestPCMemoryLow
+        expr: acpc_pc_available_mb < 200
+        for: 2m
+        labels:
+          severity: warning
+          problem: "PC RAM < 200 MiB available"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, team {{ $labels.team }}): {{ $value }} MiB RAM available"
+          description: "Desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}, team {{ $labels.team }}) has under 200 MiB available RAM."
+
+      - alert: ContestPCClockUnsynced
+        expr: acpc_pc_clock_synced == 0 or abs(acpc_pc_clock_offset_seconds) > 2
+        for: 2m
+        labels:
+          severity: warning
+          problem: "PC clock unsynchronised"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}): clock unsynchronised"
+          description: "Chrony on desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}, team {{ $labels.team }}) is not synchronised or offset > 2 s."
+
+      - alert: ContestPCVersionMismatch
+        expr: acpc_pc_version_mismatch == 1
+        for: 2m
+        labels:
+          severity: warning
+          problem: "PC wrong {{ $labels.kind }} version"
+          unit: "{{ $labels.actual }}"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}): {{ $labels.kind }} is {{ $labels.actual }}, expected {{ $labels.expected }}"
+          description: "Desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}) runs {{ $labels.kind }} {{ $labels.actual }} instead of {{ $labels.expected }}."
+
+      - alert: ContestPCDebugMode
+        expr: acpc_pc_mode_non_release == 1
+        for: 0s
+        labels:
+          severity: warning
+          problem: "PC booted in {{ $labels.mode }} mode"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}) booted in {{ $labels.mode }} mode"
+          description: "Desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}) skipped release startup checks. Reboot with default entry before seating a team."
+
+      - alert: ContestPCCacheIncomplete
+        expr: acpc_pc_cache_incomplete == 1
+        for: 2m
+        labels:
+          severity: warning
+          problem: "PC disk cache incomplete ({{ $labels.clone }})"
+        annotations:
+          summary: "PC {{ $labels.desk }} ({{ $labels.code }}, {{ $labels.ip }}): cache {{ $labels.clone }}"
+          description: "Desk {{ $labels.desk }} (PC {{ $labels.code }}, IP {{ $labels.ip }}) does not have a complete disk cache or pcdata."
+
+      - alert: ContestPCWrongSeat
+        expr: acpc_pc_wrong_seat == 1
+        for: 1m
+        labels:
+          severity: warning
+          problem: "Team logged in at wrong desk"
+        annotations:
+          summary: "Team {{ $labels.team }} is at desk {{ $labels.desk }} (PC {{ $labels.code }}), roster seat is {{ $labels.seat }}"
+          description: "Team {{ $labels.team }} logged in at desk {{ $labels.desk }} instead of assigned seat {{ $labels.seat }}."
+
+      - alert: ContestTeamDuplicateLogin
+        expr: acpc_team_duplicate_login > 1
+        for: 1m
+        labels:
+          severity: warning
+          problem: "Team logged in on multiple PCs"
+          desk: "{{ $labels.pcs }}"
+        annotations:
+          summary: "Team {{ $labels.team }} logged in on {{ $value }} PCs: {{ $labels.pcs }}"
+          description: "Team {{ $labels.team }} is currently active on multiple online PCs ({{ $labels.pcs }})."

@@ -45,16 +45,77 @@ STAFF_USER = "icpcadmin"
 MAX_PRINT = 2 << 20          # bytes of a print request (the file, base64, in JSON)
 IDEM_KEEP = 3600
 MAX_RECORD = 4096
+DEFAULT_SILENT_AFTER = 420   # fallback for legacy 5-min PCs; PCs reporting heartbeat_interval use 2*interval+30
+PC_ACTIVE_WINDOW = 12 * 3600 # keep unmapped PCs visible for 12 h; mapped desks in locations.json never age out
+EXPECTED_FILE = "/etc/acpc-api/expected.json"
 MAC_RE = re.compile(r"[0-9a-f]{12}")
+UNIT_NAME_RE = re.compile(r"^[A-Za-z0-9@._:-]{1,80}$")
 STR_FIELDS = ("version", "teams_version", "boot_id", "hostname", "interface", "cache", "clone", "mode", "update")
 
 
+def prom_escape(value):
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+
+
+def prom_labels(pairs):
+    return "{" + ",".join(f'{k}="{prom_escape(v)}"' for k, v in pairs) + "}"
+
+
+def load_locations(state_dir):
+    try:
+        data = json.loads((Path(state_dir) / "locations.json").read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def resolve_desks(mapping, machines):
+    """(MAC -> desk, waiting key -> desk). Same matching rules as acpc-pcs."""
+    found, waiting = {}, {}
+    for key, desk in mapping.items():
+        if not isinstance(key, str) or not isinstance(desk, str):
+            continue
+        matches = [m for m in machines if m.endswith(key)]
+        if len(matches) == 1 and (key == matches[0] or matches[0] not in mapping):
+            found[matches[0]] = desk
+        else:
+            waiting[key] = desk
+    return found, waiting
+
+
+def load_expected(path):
+    if not path:
+        return {}
+    try:
+        data = json.loads(Path(path).read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _label_norm(s):
+    return re.sub(r"\d+", lambda m: str(int(m[0])), s.strip().casefold())
+
+
+def wrong_seat(desk, seat):
+    a, b = _label_norm(desk), _label_norm(seat)
+    return bool(a and b) and a != b and re.sub(r"\d+", "0", a) == re.sub(r"\d+", "0", b)
+
+
+def pc_silent_after(pc, default_silent):
+    iv = pc.get("heartbeat_interval")
+    if isinstance(iv, int) and 10 <= iv <= 3600:
+        return max(2 * iv + 30, 90)
+    return default_silent
+
+
 class Store:
-    """The records file and the idempotency keys of the last hour (read back from the file at start)."""
+    """The records file, 1-hour idempotency keys, and latest per-PC state (replayed at start)."""
 
     def __init__(self, path):
         self.path, self.lock, self.seen, self.n = path, threading.Lock(), {}, 0
         self.macs = set()        # every PC that ever reported
+        self.pcs = {}            # MAC -> latest PC state
         cutoff = time.time() - IDEM_KEEP
         try:
             with open(path, errors="replace") as f:
@@ -66,11 +127,52 @@ class Store:
                     if not isinstance(r, dict):
                         continue
                     self.n += 1
-                    self.macs.add(r.get("machine", ""))
+                    mac = r.get("machine", "")
+                    self.macs.add(mac)
+                    if mac:
+                        self._apply(r)
                     if r.get("idem") and r.get("t", 0) > cutoff:
                         self.seen[r["by"], r["idem"]] = r
         except FileNotFoundError:
             pass
+
+    def _apply(self, r):
+        mac = r.get("machine")
+        if not mac:
+            return
+        p = self.pcs.setdefault(mac, {
+            "machine": mac, "boot_t": None, "team": None, "team_t": None, "location": "",
+            "boot_id": None, "seen_t": 0, "last_pc_rec": None, "peer": "", "reported": [],
+            "health": {}, "heartbeat_interval": None,
+        })
+        t = r.get("t", 0)
+        if r.get("peer"):
+            p["peer"] = r["peer"]
+        p["seen_t"] = t
+        if "addresses" in r:
+            p["reported"] = [a.split("/")[0] for a in r.get("addresses", []) if isinstance(a, str)]
+        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health",
+                  "heartbeat_interval"):
+            if k in r:
+                p[k] = r[k]
+        kind = r.get("kind")
+        if kind == "boot":
+            if r.get("boot_id") != p["boot_id"]:
+                p.update(team=None, team_t=None, location="", health={})
+            p.update(boot_t=t, boot_id=r.get("boot_id"), hostname=r.get("hostname", ""))
+            p["last_pc_rec"] = r
+        elif kind == "heartbeat":
+            if r.get("boot_id") and r.get("boot_id") != p["boot_id"]:
+                p.update(boot_id=r["boot_id"], boot_t=t - r.get("uptime", 0))
+            if r.get("team") != p["team"]:
+                p.update(team=r.get("team"), team_t=None, location=r.get("location", ""))
+            p["last_pc_rec"] = r
+        elif r.get("event") == "login":
+            p.update(team=r.get("team"), team_t=t, location=r.get("location", ""))
+            if r.get("boot_id"):
+                p["boot_id"] = r["boot_id"]
+        elif r.get("event") == "logout" and p["team"] == r.get("team"):
+            p.update(team=None, team_t=t, location="")
 
     def add(self, by, idem, rec):
         """(record, new?)"""
@@ -102,6 +204,7 @@ class Store:
                 f.write(json.dumps(rec, separators=(",", ":"), sort_keys=True) + "\n")
                 f.flush()
                 os.fsync(f.fileno())
+            self._apply(rec)
             self.seen[by, idem] = rec
             return rec, True
 
@@ -238,8 +341,9 @@ class PrintStore:
             if not j:
                 return False
             if not j["done"]:
-                j.update(done=True, done_t=round(time.time(), 3))
-                self.write(f"{jid}.json", json.dumps(j).encode())
+                updated = dict(j, done=True, done_t=round(time.time(), 3))
+                self.write(f"{jid}.json", json.dumps(updated).encode())
+                j.update(updated)
             return True
 
     def pdf(self, jid):
@@ -274,37 +378,165 @@ every 10 seconds.</p><h2>To print: {len(new)}</h2>
 </body></html>"""
 
 
-def metrics(store, prints, silent_after=720):
-    """Prometheus text: the PCs of the last hour (every record has an Idempotency-Key, so store.seen holds
-    them all) and the print queue"""
+def metrics(store, prints, silent_after=DEFAULT_SILENT_AFTER, expected_path=None,
+            active_window=PC_ACTIVE_WINDOW):
+    """Prometheus text: fleet totals, per-PC state/health/services, waiting desks, and print queue."""
     now = time.time()
     with store.lock:
-        recs = list(store.seen.values())
-    last = {}
-    for r in recs:
-        m = r.get("machine")
-        if m and r.get("kind") in ("boot", "heartbeat") and r["t"] >= last.get(m, {}).get("t", 0):
-            last[m] = r
-    heard = [r for r in last.values() if r["t"] > now - silent_after]
-    out = ["# HELP acpc_pcs Contest PCs of the last hour: heard within 12 minutes, or silent since.",
-           "# TYPE acpc_pcs gauge",
-           f'acpc_pcs{{state="heard"}} {len(heard)}', f'acpc_pcs{{state="silent"}} {len(last) - len(heard)}',
-           "# HELP acpc_pcs_unsynced Heard PCs whose clock is not synchronised.", "# TYPE acpc_pcs_unsynced gauge",
-           f"acpc_pcs_unsynced {sum(1 for r in heard if not (r.get('clock') or {}).get('synced'))}"]
-    health = [r.get("health", {}) for r in heard]
+        all_pcs = {m: dict(p) for m, p in store.pcs.items()}
+    mapping = load_locations(os.path.dirname(store.path))
+    placed, waiting = resolve_desks(mapping, set(all_pcs))
+    expected = load_expected(expected_path)
+
+    # Track every desk-mapped PC forever (never ages out), plus unmapped PCs heard within active_window.
+    tracked = []
+    for mac, p in sorted(all_pcs.items()):
+        rec = p.get("last_pc_rec")
+        last_t = rec["t"] if rec else p.get("seen_t", 0)
+        if not last_t:
+            continue
+        if mac in placed or (now - last_t) <= active_window:
+            thresh = pc_silent_after(p, silent_after)
+            tracked.append((p, last_t, thresh, (now - last_t) <= thresh))
+
+    heard = [p for p, _, _, online in tracked if online]
+    out = [
+        "# HELP acpc_pcs Tracked contest PCs: heard within their heartbeat threshold, or silent.",
+        "# TYPE acpc_pcs gauge",
+        f'acpc_pcs{{state="heard"}} {len(heard)}',
+        f'acpc_pcs{{state="silent"}} {len(tracked) - len(heard)}',
+        "# HELP acpc_pcs_unsynced Heard PCs whose clock is not synchronised.",
+        "# TYPE acpc_pcs_unsynced gauge",
+        f"acpc_pcs_unsynced {sum(1 for p in heard if p.get('clock') and not p['clock'].get('synced'))}",
+    ]
+    healths = [p.get("health") or {} for p in heard]
     out += [
-        f'acpc_pcs_backup_errors {sum(h.get("backup") in ("restore_failed", "restore_degraded", "backup_failed", "stale", "unknown") for h in health)}',
-        f'acpc_pcs_backup_pending {sum(h.get("backup") == "pending" for h in health)}',
-        f'acpc_pcs_data_low {sum(h.get("data_free_mb", 999) < 128 for h in health)}',
-        f'acpc_pcs_units_failed {sum(bool(h.get("failed_units")) for h in health)}',
+        "# HELP acpc_pcs_backup_errors Heard PCs with a backup or restore error.",
+        "# TYPE acpc_pcs_backup_errors gauge",
+        f'acpc_pcs_backup_errors {sum(h.get("backup") in ("restore_failed", "restore_degraded", "backup_failed", "stale", "unknown") for h in healths)}',
+        "# HELP acpc_pcs_backup_pending Heard PCs with unsent backups.",
+        "# TYPE acpc_pcs_backup_pending gauge",
+        f'acpc_pcs_backup_pending {sum(h.get("backup") == "pending" for h in healths)}',
+        "# HELP acpc_pcs_data_low Heard PCs with under 128 MiB free local data space.",
+        "# TYPE acpc_pcs_data_low gauge",
+        f'acpc_pcs_data_low {sum(h.get("data_free_mb", 999) < 128 for h in healths)}',
+        "# HELP acpc_pcs_units_failed Heard PCs with at least one failed systemd unit.",
+        "# TYPE acpc_pcs_units_failed gauge",
+        f'acpc_pcs_units_failed {sum(bool(h.get("failed_units") or h.get("failed_unit_names")) for h in healths)}',
     ]
     for name, key in (("acpc_pcs_by_image", "version"), ("acpc_pcs_by_teams", "teams_version")):
         out += [f"# HELP {name} Heard PCs by their {key}.", f"# TYPE {name} gauge"]
         counts = {}
-        for r in heard:
-            v = str(r.get(key, "?")).replace("\\", "").replace('"', "")
+        for p in heard:
+            v = prom_escape(p.get(key, "?"))
             counts[v] = counts.get(v, 0) + 1
         out += [f'{name}{{{key}="{v}"}} {n}' for v, n in sorted(counts.items())]
+
+    # Per-PC metrics: always identify desk, 6-hex code, MAC, IP, team, and roster seat.
+    # Secondary health metrics are emitted only while a PC is online so an offline PC fires only ContestPCSilent.
+    pc_info, pc_online, pc_seen, pc_thresh, pc_boot = [], [], [], [], []
+    pc_clock_sync, pc_clock_off, pc_ram, pc_swap, pc_disk = [], [], [], [], []
+    pc_failed_n, pc_failed_u, pc_backup = [], [], []
+    pc_mode, pc_cache, pc_ver, pc_seat = [], [], [], []
+    team_pcs = {}
+
+    for p, last_t, thresh, online in tracked:
+        mac = p["machine"]
+        code = mac[-6:].upper()
+        desk = placed.get(mac) or "unmapped"
+        ip = p.get("peer") or ""
+        team = p.get("team") or "none"
+        seat = p.get("location") or "none"
+        h = p.get("health") or {}
+        failed_names = h.get("failed_unit_names") or []
+        failed_count = max(h.get("failed_units", 0), len(failed_names))
+        failed_label = ",".join(failed_names) if failed_names else (str(failed_count) if failed_count else "none")
+        base = [("desk", desk), ("code", code), ("machine", mac), ("ip", ip), ("team", team), ("seat", seat)]
+        short = [("desk", desk), ("code", code), ("machine", mac), ("ip", ip), ("team", team)]
+
+        pc_online.append(f"acpc_pc_online{prom_labels(base)} {1 if online else 0}")
+        pc_seen.append(f"acpc_pc_last_seen_seconds{prom_labels(base)} {round(last_t, 3)}")
+        pc_thresh.append(f"acpc_pc_silent_threshold_seconds{prom_labels(base)} {thresh}")
+        info_labels = base + [
+            ("version", p.get("version") or "?"),
+            ("teams_version", p.get("teams_version") or "none"),
+            ("mode", p.get("mode") or "?"),
+            ("clone", p.get("clone") or p.get("cache") or "?"),
+            ("backup", h.get("backup") or "none"),
+            ("failed_units", failed_label),
+        ]
+        pc_info.append(f"acpc_pc_info{prom_labels(info_labels)} 1")
+        if p.get("boot_t"):
+            pc_boot.append(f"acpc_pc_boot_timestamp_seconds{prom_labels(base[:4])} {round(p['boot_t'], 3)}")
+
+        if not online:
+            continue
+
+        if p.get("team"):
+            team_pcs.setdefault(p["team"], []).append(desk if desk != "unmapped" else code)
+        c = p.get("clock") or {}
+        if c:
+            pc_clock_sync.append(f"acpc_pc_clock_synced{prom_labels(short)} {1 if c.get('synced') else 0}")
+            if isinstance(c.get("offset"), (int, float)) and not isinstance(c.get("offset"), bool):
+                pc_clock_off.append(f"acpc_pc_clock_offset_seconds{prom_labels(short)} {c['offset']}")
+        if "available_mb" in h:
+            pc_ram.append(f"acpc_pc_available_mb{prom_labels(short)} {h['available_mb']}")
+        if "swap_used_mb" in h:
+            pc_swap.append(f"acpc_pc_swap_used_mb{prom_labels(short)} {h['swap_used_mb']}")
+        if "data_free_mb" in h:
+            pc_disk.append(f"acpc_pc_data_free_mb{prom_labels(short)} {h['data_free_mb']}")
+        if "failed_units" in h or failed_names:
+            pc_failed_n.append(f"acpc_pc_failed_units{prom_labels(short)} {failed_count}")
+        if failed_names:
+            for unit in failed_names:
+                pc_failed_u.append(f"acpc_pc_failed_unit{prom_labels(short + [('unit', unit)])} 1")
+        elif failed_count > 0:
+            pc_failed_u.append(f"acpc_pc_failed_unit{prom_labels(short + [('unit', 'unknown (check acpc-pcs)')])} 1")
+        if h.get("backup"):
+            pc_backup.append(f"acpc_pc_backup_status{prom_labels(base + [('status', h['backup'])])} 1")
+        if p.get("mode") and p["mode"] != "release":
+            pc_mode.append(f"acpc_pc_mode_non_release{prom_labels(short + [('mode', p['mode'])])} 1")
+        if (p.get("clone") and p["clone"] != "complete") or (p.get("pcdata") is False):
+            state = p.get("clone") or "no_pcdata"
+            pc_cache.append(f"acpc_pc_cache_incomplete{prom_labels(short + [('clone', state)])} 1")
+        if expected.get("image") and p.get("version") != expected["image"]:
+            pc_ver.append(f"acpc_pc_version_mismatch{prom_labels(short + [('kind', 'image'), ('actual', p.get('version') or '?'), ('expected', expected['image'])])} 1")
+        if expected.get("teams") and p.get("teams_version") != expected["teams"]:
+            pc_ver.append(f"acpc_pc_version_mismatch{prom_labels(short + [('kind', 'teams'), ('actual', p.get('teams_version') or '?'), ('expected', expected['teams'])])} 1")
+        if p.get("team") and wrong_seat(placed.get(mac, ""), p.get("location", "")):
+            pc_seat.append(f"acpc_pc_wrong_seat{prom_labels(base)} 1")
+
+    dup_lines = []
+    for t, where in sorted(team_pcs.items()):
+        if len(where) > 1:
+            dup_lines.append(f"acpc_team_duplicate_login{prom_labels([('team', t), ('pcs', ', '.join(sorted(where)))])} {len(where)}")
+
+    wait_lines = [f"acpc_pc_waiting{prom_labels([('code', k.upper()), ('desk', d)])} 1"
+                  for k, d in sorted(waiting.items(), key=lambda i: (i[1], i[0]))]
+
+    for metric, help_text, lines in (
+        ("acpc_pc_online", "1 if this contest PC reported within its heartbeat threshold, 0 if silent.", pc_online),
+        ("acpc_pc_last_seen_seconds", "Unix timestamp of this contest PC's last boot or heartbeat.", pc_seen),
+        ("acpc_pc_silent_threshold_seconds", "Silence threshold in seconds for this contest PC.", pc_thresh),
+        ("acpc_pc_info", "Metadata labels for each tracked contest PC.", pc_info),
+        ("acpc_pc_boot_timestamp_seconds", "Unix timestamp when this contest PC booted.", pc_boot),
+        ("acpc_pc_clock_synced", "1 if chrony reports this online PC's clock is synchronised, 0 otherwise.", pc_clock_sync),
+        ("acpc_pc_clock_offset_seconds", "Chrony clock offset in seconds on this online PC.", pc_clock_off),
+        ("acpc_pc_available_mb", "Available RAM in MiB on this online PC.", pc_ram),
+        ("acpc_pc_swap_used_mb", "Swap used in MiB on this online PC.", pc_swap),
+        ("acpc_pc_data_free_mb", "Free space in MiB on this online PC's local data partition.", pc_disk),
+        ("acpc_pc_failed_units", "Number of failed systemd units on this online PC.", pc_failed_n),
+        ("acpc_pc_failed_unit", "1 for each failed systemd unit on an online PC.", pc_failed_u),
+        ("acpc_pc_backup_status", "1 for this online PC's current backup status.", pc_backup),
+        ("acpc_pc_mode_non_release", "1 if this online PC was booted outside release mode (e.g. debug).", pc_mode),
+        ("acpc_pc_cache_incomplete", "1 if this online PC's disk cache copy is incomplete or missing pcdata.", pc_cache),
+        ("acpc_pc_version_mismatch", "1 if this online PC runs a different image or team list than expected.", pc_ver),
+        ("acpc_pc_wrong_seat", "1 if the logged-in team sits at a different desk than its roster seat.", pc_seat),
+        ("acpc_team_duplicate_login", "Number of online PCs where the same team is logged in simultaneously.", dup_lines),
+        ("acpc_pc_waiting", "1 for a mapped desk whose PC has not uniquely reported yet.", wait_lines),
+    ):
+        out += [f"# HELP {metric} {help_text}", f"# TYPE {metric} gauge"] + lines
+
     if prints is not None:
         with prints.lock:
             jobs = list(prints.jobs.values())
@@ -319,7 +551,8 @@ def metrics(store, prints, silent_after=720):
     return "\n".join(out) + "\n"
 
 
-def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()):
+def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=(),
+                 silent_after=DEFAULT_SILENT_AFTER, expected_path=None):
     """teamlist: {"version", "list", "sig"} (base64 of the files) or None (none loaded, or unsigned)"""
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "acpc-api/2"
@@ -378,8 +611,10 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             for k in STR_FIELDS:
                 if isinstance(j.get(k), str):
                     out[k] = j[k][:200]
-            if isinstance(j.get("uptime"), int):
+            if isinstance(j.get("uptime"), int) and not isinstance(j.get("uptime"), bool):
                 out["uptime"] = j["uptime"]
+            if type(j.get("heartbeat_interval")) is int and 10 <= j["heartbeat_interval"] <= 3600:
+                out["heartbeat_interval"] = j["heartbeat_interval"]
             if isinstance(j.get("pcdata"), bool):
                 out["pcdata"] = j["pcdata"]
             c = j.get("clock")
@@ -396,6 +631,13 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                 if health.get("backup") in ("ok", "starting", "pending", "stale", "backup_failed",
                                              "restore_failed", "restore_degraded", "unknown"):
                     out["health"]["backup"] = health["backup"]
+                names = health.get("failed_unit_names")
+                if isinstance(names, list):
+                    clean = list(dict.fromkeys(
+                        u for u in names if isinstance(u, str) and UNIT_NAME_RE.fullmatch(u)
+                    ))[:10]
+                    if clean:
+                        out["health"]["failed_unit_names"] = clean
             key = j.get("ssh_host_key")
             if isinstance(key, str) and re.fullmatch(r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}", key):
                 out["ssh_host_key"] = key
@@ -442,7 +684,9 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             if path == "/metrics":
                 if self.client_address[0] not in metrics_from:
                     return self.err(403, "forbidden", "Metrics are for this VM only.")
-                return self.raw(200, "text/plain; version=0.0.4", metrics(store, prints).encode())
+                return self.raw(200, "text/plain; version=0.0.4",
+                                metrics(store, prints, silent_after=silent_after,
+                                        expected_path=expected_path).encode())
             if path in ("/print", "/print/"):
                 if self.staff():
                     self.raw(200, "text/html; charset=utf-8", print_page(prints).encode())
@@ -505,6 +749,7 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                 # Team-authenticated requests cannot establish a machine's identity or health.
                 rec.pop("ssh_host_key", None)
                 rec.pop("health", None)
+                rec.pop("heartbeat_interval", None)
                 rec.update(kind="login", team=by, location=teams.get(by, {}).get("location", ""))
             else:
                 rec.pop("event", None)
@@ -581,6 +826,8 @@ def main():
     ap.add_argument("--teams-sig")
     ap.add_argument("--print-page-limit", type=int, default=100)
     ap.add_argument("--print-period", type=int, default=86400)
+    ap.add_argument("--silent-after", type=int, default=DEFAULT_SILENT_AFTER)
+    ap.add_argument("--expected", default=EXPECTED_FILE)
     a = ap.parse_args()
     cfg = json.loads(Path(a.config).read_text())
     if not cfg.get("pc_key_hash", "").startswith("$2"):
@@ -601,7 +848,8 @@ def main():
                                           make_handler(Auth(cfg["pc_key_hash"], a.htpasswd,
                                                             {PRINT_USER: cfg.get("print_key_hash"),
                                                              STAFF_USER: cfg.get("print_staff_hash")}),
-                                                       teams, store, teamlist, prints, {"127.0.0.1", host}))
+                                                       teams, store, teamlist, prints, {"127.0.0.1", host},
+                                                       silent_after=a.silent_after, expected_path=a.expected))
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(a.cert, a.key)
