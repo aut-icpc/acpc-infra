@@ -74,19 +74,20 @@ def pcs(records):
         p["peer"] = r["peer"]
         p["seen_t"] = r["t"]
         p["reported"] = [a.split("/")[0] for a in r.get("addresses", [])]
-        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health",
-                  "heartbeat_interval"):
+        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health"):
             if k in r:
                 p[k] = r[k]
         if r["kind"] == "boot":
             if r.get("boot_id") != p["boot_id"]:
                 p.update(team=None, team_t=None, location="", health={})
-            p.update(boot_t=r["t"], boot_id=r.get("boot_id"), hostname=r.get("hostname", ""))
+            p.update(boot_t=r["t"], boot_id=r.get("boot_id"), hostname=r.get("hostname", ""),
+                     heartbeat_interval=r.get("heartbeat_interval"))
         elif r["kind"] == "heartbeat":
             if r.get("boot_id") and r.get("boot_id") != p["boot_id"]:
                 p.update(boot_id=r["boot_id"], boot_t=r["t"] - r.get("uptime", 0))
             if r.get("team") != p["team"]:
                 p.update(team=r.get("team"), team_t=None, location=r.get("location", ""))
+            p["heartbeat_interval"] = r.get("heartbeat_interval")
         elif r["event"] == "login":
             p.update(team=r["team"], team_t=r["t"], location=r.get("location", ""))
             if r.get("boot_id"):

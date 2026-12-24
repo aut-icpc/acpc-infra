@@ -567,3 +567,27 @@ class MetricsTests(PrintTests):
         self.assertIn('acpc_pc_site_status{row="R01",col="C01",desk="R01-D01",code="111111",machine="aaaaaa111111",ip="198.18.1.11",team="team01",cell="OFFLINE · team01"} 0', text_later)
         self.assertIn('acpc_pc_site_status{row="R01",col="C02",desk="R01-D02",code="222222",machine="bbbbbb222222",ip="198.18.1.12",team="team02",cell="CRIT · container-devdocs.service"} 1', text_later)
         self.assertIn('acpc_pc_site_status{row="R01",col="C03",desk="R01-D03",code="333333",machine="",ip="",team="none",cell="WAITING"} 3', text_later)
+
+    def test_reboot_to_legacy_image_resets_heartbeat_interval(self):
+        store = api.Store(os.path.join(self.dir, "r5.jsonl"))
+        (Path(self.dir) / "locations.json").write_text(json.dumps({"444444": "R01-D06"}))
+        exp = Path(self.dir) / "expected.json"
+        exp.write_text(json.dumps({"image": "v2", "teams": "t2"}))
+        # Prior boot ran a 45s-heartbeat image
+        store.add("acpc-pc", "b1", {
+            "machine": "cccccc444444", "kind": "heartbeat", "boot_id": "boot-new", "peer": "198.18.1.16",
+            "version": "v2", "teams_version": "t2", "mode": "release", "clone": "complete", "pcdata": True,
+            "heartbeat_interval": 45, "clock": {"synced": True, "offset": 0.0},
+        })
+        # Rebooted into an older unpatched 5-min image (omits heartbeat_interval)
+        store.add("acpc-pc", "b2", {
+            "machine": "cccccc444444", "kind": "boot", "boot_id": "boot-old", "peer": "198.18.1.16",
+            "version": "v1", "teams_version": "t2", "mode": "release", "clone": "complete", "pcdata": True,
+            "clock": {"synced": True, "offset": 0.0},
+        })
+        # After 180s (> 120s fast threshold, < 420s legacy threshold) PC must still be online and report mismatch
+        store.pcs["cccccc444444"]["seen_t"] -= 180
+        text = api.metrics(store, None, expected_path=str(exp))
+        self.assertIn('acpc_pc_online{desk="R01-D06",code="444444",machine="cccccc444444",ip="198.18.1.16",team="none",seat="none"} 1', text)
+        self.assertIn('acpc_pc_silent_threshold_seconds{desk="R01-D06",code="444444",machine="cccccc444444",ip="198.18.1.16",team="none",seat="none"} 420', text)
+        self.assertIn('acpc_pc_version_mismatch{desk="R01-D06",code="444444",machine="cccccc444444",ip="198.18.1.16",team="none",kind="image",actual="v1",expected="v2"} 1', text)

@@ -152,21 +152,22 @@ class Store:
         p["seen_t"] = t
         if "addresses" in r:
             p["reported"] = [a.split("/")[0] for a in r.get("addresses", []) if isinstance(a, str)]
-        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health",
-                  "heartbeat_interval"):
+        for k in ("version", "teams_version", "clock", "cache", "clone", "mode", "pcdata", "health"):
             if k in r:
                 p[k] = r[k]
         kind = r.get("kind")
         if kind == "boot":
             if r.get("boot_id") != p["boot_id"]:
                 p.update(team=None, team_t=None, location="", health={})
-            p.update(boot_t=t, boot_id=r.get("boot_id"), hostname=r.get("hostname", ""))
+            p.update(boot_t=t, boot_id=r.get("boot_id"), hostname=r.get("hostname", ""),
+                     heartbeat_interval=r.get("heartbeat_interval"))
             p["last_pc_rec"] = r
         elif kind == "heartbeat":
             if r.get("boot_id") and r.get("boot_id") != p["boot_id"]:
                 p.update(boot_id=r["boot_id"], boot_t=t - r.get("uptime", 0))
             if r.get("team") != p["team"]:
                 p.update(team=r.get("team"), team_t=None, location=r.get("location", ""))
+            p["heartbeat_interval"] = r.get("heartbeat_interval")
             p["last_pc_rec"] = r
         elif r.get("event") == "login":
             p.update(team=r.get("team"), team_t=t, location=r.get("location", ""))
