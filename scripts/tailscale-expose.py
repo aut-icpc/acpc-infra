@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Expose ACPC services on vm.acm1 (DOMjudge) and vm.acm5 (Grafana, Print UI) over Tailscale.
+
+Runs a local loopback TCP relay on this machine and publishes it to your private Tailscale
+tailnet via `tailscale serve`. Pressing Ctrl+C immediately closes all tunnels and removes
+every `tailscale serve` rule this script created.
+
+Reads host addresses from the local gitignored inventory/hosts.yml.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_INVENTORY = REPO_ROOT / "inventory" / "hosts.yml"
+
+
+def load_inventory_hosts(path: Path) -> tuple[dict[str, str], int]:
+    """Read host -> ansible_host and ssh_port from inventory/hosts.yml without requiring PyYAML."""
+    if not path.is_file():
+        sys.exit(f"Inventory not found: {path}\nCopy inventory/hosts.yml.example to inventory/hosts.yml first.")
+    text = path.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore
+
+        data = yaml.safe_load(text) or {}
+        acm = (data.get("all") or {}).get("children", {}).get("acm", {})
+        ssh_port = int((acm.get("vars") or {}).get("ssh_port", 22))
+        hosts = {
+            name: str(info["ansible_host"])
+            for name, info in (acm.get("hosts") or {}).items()
+            if isinstance(info, dict) and info.get("ansible_host")
+        }
+        return hosts, ssh_port
+    except ImportError:
+        hosts: dict[str, str] = {}
+        current = None
+        ssh_port = 22
+        for line in text.splitlines():
+            m_port = re.match(r"^\s*ssh_port:\s*(\d+)\s*$", line)
+            if m_port:
+                ssh_port = int(m_port.group(1))
+            m_host = re.match(r"^\s*(vm\.acm\d+):\s*$", line)
+            if m_host:
+                current = m_host.group(1)
+                continue
+            if current:
+                m_ip = re.match(r"^\s*ansible_host:\s*(\S+)\s*$", line)
+                if m_ip:
+                    hosts[current] = m_ip.group(1)
+                    current = None
+        return hosts, ssh_port
+
+
+def check_tailscale() -> tuple[str, str, bool]:
+    """Return (dns_name, ipv4, has_https_certs) from local tailscale status."""
+    if not shutil.which("tailscale"):
+        sys.exit(
+            "tailscale CLI is not installed on this machine.\n"
+            "On Arch/Omarchy: sudo pacman -S tailscale && sudo systemctl enable --now tailscaled && sudo tailscale up"
+        )
+    r = subprocess.run(["tailscale", "status", "--self", "--json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"tailscale status failed: {r.stderr.strip() or r.stdout.strip()}")
+    try:
+        info = json.loads(r.stdout)
+    except ValueError as e:
+        sys.exit(f"Could not parse tailscale status JSON: {e}")
+    if info.get("BackendState") != "Running":
+        sys.exit(f"Tailscale is not running (state: {info.get('BackendState')}). Run: sudo tailscale up")
+    self_node = info.get("Self") or {}
+    dns_name = str(self_node.get("DNSName") or "").rstrip(".")
+    ips = [ip for ip in (self_node.get("TailscaleIPs") or []) if ":" not in ip]
+    ipv4 = ips[0] if ips else ""
+    has_certs = bool(info.get("CertDomains"))
+    return dns_name, ipv4, has_certs
+
+
+def check_tcp_reachable(host: str, port: int, timeout: float = 3.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def run_tailscale_serve(args: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    cmd = ["tailscale", "serve", *args]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode != 0:
+        msg = (r.stderr or r.stdout).strip()
+        hint = ""
+        if "Access denied" in msg or "operator" in msg.lower() or "permission" in msg.lower():
+            user = os.environ.get("USER", "$USER")
+            hint = f"\nHint: grant your user permission once with:\n  sudo tailscale set --operator={user}"
+        raise RuntimeError(f"`{' '.join(cmd)}` failed: {msg}{hint}")
+    return r
+
+
+async def pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while True:
+            chunk = await reader.read(65536)
+            if not chunk:
+                break
+            writer.write(chunk)
+            await writer.drain()
+    except (OSError, asyncio.CancelledError):
+        pass
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except OSError:
+            pass
+
+
+async def start_tcp_relay(target_host: str, target_port: int) -> tuple[asyncio.Server, int]:
+    async def handle(client_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter) -> None:
+        try:
+            up_reader, up_writer = await asyncio.wait_for(
+                asyncio.open_connection(target_host, target_port), timeout=10.0
+            )
+        except (OSError, asyncio.TimeoutError):
+            client_writer.close()
+            return
+        t1 = asyncio.create_task(pipe(client_reader, up_writer))
+        t2 = asyncio.create_task(pipe(up_reader, client_writer))
+        await asyncio.gather(t1, t2, return_exceptions=True)
+
+    server = await asyncio.start_server(handle, host="127.0.0.1", port=0)
+    local_port = server.sockets[0].getsockname()[1]
+    return server, local_port
+
+
+async def serve_all(args: argparse.Namespace) -> int:
+    hosts, ssh_port = load_inventory_hosts(args.inventory)
+    acm1 = hosts.get("vm.acm1")
+    acm5 = hosts.get("vm.acm5")
+    if not acm1 or not acm5:
+        sys.exit(f"Missing vm.acm1 or vm.acm5 in {args.inventory}")
+
+    # (label, target_host, target_port, ts_port, mode, path_hint)
+    # mode is "https" (Tailscale HTTPS termination) or "tcp" (raw TCP passthrough)
+    services: list[tuple[str, str, int, int, str, str]] = [
+        ("DOMjudge (vm.acm1)", acm1, 443, args.domjudge_port, "tcp" if args.tcp else "https", "/"),
+        ("Grafana  (vm.acm5)", acm5, 3000, args.grafana_port, "tcp" if args.tcp else "https", "/"),
+        ("Print UI (vm.acm5)", acm5, 8631, args.print_port, "tcp" if args.tcp else "https", "/print"),
+    ]
+    if args.ssh:
+        services.extend([
+            ("SSH      (vm.acm1)", acm1, ssh_port, args.acm1_ssh_port, "tcp", ""),
+            ("SSH      (vm.acm5)", acm5, ssh_port, args.acm5_ssh_port, "tcp", ""),
+        ])
+
+    if args.dry_run:
+        print("Dry run — services that would be exposed over Tailscale:")
+        for label, host, port, ts_port, mode, path_hint in services:
+            reachable = "ok" if check_tcp_reachable(host, port) else "UNREACHABLE"
+            print(f"  {label}: {host}:{port} [{reachable}] -> tailscale --{mode}={ts_port} {path_hint}")
+        return 0
+
+    dns_name, ipv4, has_certs = check_tailscale()
+    if not args.tcp and not has_certs:
+        print("Note: Tailscale HTTPS certificates are not enabled on this tailnet; falling back to --tcp passthrough.")
+        services = [(l, h, p, tp, "tcp", ph) for (l, h, p, tp, _, ph) in services]
+
+    # Verify campus reachability before publishing
+    unreachable = [f"{l} ({h}:{p})" for (l, h, p, _, _, _) in services if not check_tcp_reachable(h, p)]
+    if unreachable:
+        print("Warning: could not reach from this machine (check campus network):", file=sys.stderr)
+        for u in unreachable:
+            print(f"  - {u}", file=sys.stderr)
+
+    relays: list[asyncio.Server] = []
+    published: list[tuple[str, int]] = []  # (mode, ts_port)
+    stop_event = asyncio.Event()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop_event.set)
+
+    try:
+        display_host = dns_name or ipv4 or "<tailscale-host>"
+        print("Exposing ACPC services on your private Tailscale tailnet:\n")
+        for label, target_host, target_port, ts_port, mode, path_hint in services:
+            srv, local_port = await start_tcp_relay(target_host, target_port)
+            relays.append(srv)
+            if mode == "https":
+                run_tailscale_serve(["--bg", f"--https={ts_port}", f"https+insecure://127.0.0.1:{local_port}"])
+                published.append(("https", ts_port))
+                port_suffix = "" if ts_port == 443 else f":{ts_port}"
+                print(f"  {label}  ->  https://{display_host}{port_suffix}{path_hint}")
+            else:
+                run_tailscale_serve(["--bg", f"--tcp={ts_port}", f"tcp://127.0.0.1:{local_port}"])
+                published.append(("tcp", ts_port))
+                if path_hint:
+                    print(f"  {label}  ->  https://{display_host}:{ts_port}{path_hint}  (ACPC TLS passthrough)")
+                else:
+                    print(f"  {label}  ->  tcp://{display_host}:{ts_port}")
+
+        print("\nPress Ctrl+C to stop forwarding and remove these Tailscale endpoints.", flush=True)
+        await stop_event.wait()
+    except Exception as exc:
+        print(f"\nError: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if published or relays:
+            print("\nShutting down Tailscale exposure...", flush=True)
+        for mode, ts_port in reversed(published):
+            run_tailscale_serve([f"--{mode}={ts_port}", "off"], check=False)
+        for srv in relays:
+            srv.close()
+        for srv in relays:
+            await srv.wait_closed()
+        if published or relays:
+            print("Done — all exposed Tailscale endpoints removed.", flush=True)
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--inventory", type=Path, default=DEFAULT_INVENTORY, help="Path to Ansible inventory/hosts.yml")
+    ap.add_argument("--domjudge-port", type=int, default=443, help="Tailscale port for DOMjudge (default: 443)")
+    ap.add_argument("--grafana-port", type=int, default=3000, help="Tailscale port for Grafana (default: 3000)")
+    ap.add_argument("--print-port", type=int, default=8631, help="Tailscale port for Print UI (default: 8631)")
+    ap.add_argument("--tcp", action="store_true", help="Use raw TCP passthrough instead of Tailscale HTTPS termination")
+    ap.add_argument("--ssh", action="store_true", help="Also forward SSH to vm.acm1 (2221) and vm.acm5 (2225)")
+    ap.add_argument("--acm1-ssh-port", type=int, default=2221, help="Tailscale TCP port for vm.acm1 SSH with --ssh")
+    ap.add_argument("--acm5-ssh-port", type=int, default=2225, help="Tailscale TCP port for vm.acm5 SSH with --ssh")
+    ap.add_argument("--dry-run", action="store_true", help="Check inventory and campus reachability without calling tailscale")
+    args = ap.parse_args()
+    return asyncio.run(serve_all(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
