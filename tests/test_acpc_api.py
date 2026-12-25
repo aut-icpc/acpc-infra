@@ -449,13 +449,13 @@ class PrintTests(unittest.TestCase):
         page = self.req("GET", "/print", user=api.STAFF_USER, secret=STAFF_PW)[1]
         self.assertIn(b"To print: 0", page)
         self.assertIn(b"Reprint", page)                   # kept for reprints
-        self.assertIn(f'data-print-url="/print/{out["id"]}?embed=1"'.encode(), page)
-        # Embedded single-page print document allows same-origin framing and has line numbers
-        code, emb, emb_hdr = self.req("GET", f"/print/{out['id']}?embed=1", user=api.STAFF_USER, secret=STAFF_PW)
+        self.assertIn(f'data-fragment-url="/print/{out["id"]}?fragment=1"'.encode(), page)
+        self.assertIn(b'id="print-sheet"', page)
+        # Fragment endpoint returns clean printable article with line numbers (no iframe needed)
+        code, frag, _ = self.req("GET", f"/print/{out['id']}?fragment=1", user=api.STAFF_USER, secret=STAFF_PW)
         self.assertEqual(code, 200)
-        self.assertIn("frame-ancestors 'self'", emb_hdr["Content-Security-Policy"])
-        self.assertIn(b'<span class="line-number" aria-hidden="true">1</span>', emb)
-        self.assertIn(b"int main() {}", emb)
+        self.assertIn(b'<span class="line-number" aria-hidden="true">1</span>', frag)
+        self.assertIn(b"int main() {}", frag)
         # Preview page renders line-numbered source, seat, Open PDF link, and auto-print flag
         code, prev, _ = self.req("GET", f"/print/{out['id']}?print=1", user=api.STAFF_USER, secret=STAFF_PW)
         self.assertEqual(code, 200)
@@ -488,8 +488,13 @@ class PrintTests(unittest.TestCase):
         self.assertIn(b"statement.pdf", queue)
         self.assertIn(b">PDF<", queue)
         prev = self.req("GET", f"/print/{res['id']}?print=1", user=api.STAFF_USER, secret=STAFF_PW)[1]
-        self.assertIn(f'src="/print/{res["id"]}.pdf"'.encode(), prev)
+        self.assertIn(f'src="/print/{res["id"]}/page/1.png"'.encode(), prev)
+        self.assertIn(f'src="/print/{res["id"]}/page/3.png"'.encode(), prev)
         self.assertIn(b"Print PDF", prev)
+        if shutil.which("pdftoppm"):
+            code, png, hdr = self.req("GET", f"/print/{res['id']}/page/1.png", user=api.STAFF_USER, secret=STAFF_PW)
+            self.assertEqual((code, hdr["Content-Type"]), (200, "image/png"))
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         # Corrupted PDF and arbitrary binary are rejected cleanly
         bad_pdf = json.dumps({"file": base64.b64encode(b"%PDF-1.4 broken").decode(), "original": "bad.pdf",
                               "language": "", "team": "team01", "teamname": "Team One", "location": ""}).encode()

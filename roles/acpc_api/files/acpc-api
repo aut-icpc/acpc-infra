@@ -429,6 +429,34 @@ class PrintStore:
         except OSError:
             return None
 
+    def pdf_page_png(self, jid, page):
+        j = self.get(jid)
+        if not j or page < 1 or page > max(1, int(j.get("pages", 1))):
+            return None
+        cache = Path(self.path) / f"{int(jid)}-p{int(page)}.png"
+        try:
+            if cache.is_file():
+                return cache.read_bytes()
+        except OSError:
+            pass
+        pdf_path = Path(self.path) / f"{int(jid)}.pdf"
+        if not pdf_path.is_file() or not shutil.which("pdftoppm"):
+            return None
+        try:
+            r = subprocess.run(
+                ["pdftoppm", "-png", "-r", "180", "-f", str(int(page)), "-l", str(int(page)), str(pdf_path)],
+                capture_output=True, timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode != 0 or not r.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+            return None
+        try:
+            self.write(f"{int(jid)}-p{int(page)}.png", r.stdout)
+        except OSError:
+            pass
+        return r.stdout
+
 
 PRINT_CSS = """\
 :root {
@@ -657,28 +685,20 @@ tbody tr:hover { background: #f8faf6; }
   unicode-bidi: isolate;
 }
 .source.wide-gutter .source-row { grid-template-columns: 7ch minmax(0, 1fr); }
-.pdf-viewer {
+.pdf-pages {
+  display: grid;
+  gap: 1.25rem;
   margin-top: 1.25rem;
+}
+.pdf-page-img {
+  display: block;
   width: 100%;
-  height: 75vh;
-  min-height: 36rem;
+  height: auto;
   border: 1px solid var(--rule);
-  border-radius: .5rem;
-  background: #e9ece6;
+  border-radius: .375rem;
+  background: white;
 }
-.direct-print-frame {
-  position: fixed;
-  left: -10000px;
-  top: 0;
-  width: 800px;
-  height: 1000px;
-  border: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-body.embed-print { background: white; }
-body.embed-print main.shell { width: 100%; max-width: none; margin: 0; padding: 0; }
-body.embed-print .document { border: 0; border-radius: 0; padding: 0; }
+.print-sheet { display: none; }
 
 @media (max-width: 44rem) {
   .shell { width: calc(100% - 2rem); }
@@ -691,7 +711,8 @@ body.embed-print .document { border: 0; border-radius: 0; padding: 0; }
 @page { margin: 14mm 13mm; }
 @media print {
   :root { background: white; color: black; }
-  .masthead, .skip, .preview-toolbar { display: none; }
+  .masthead, .skip, .preview-toolbar, #print-queue { display: none !important; }
+  .print-sheet { display: block !important; }
   main.shell, .preview { margin: 0; padding: 0; width: 100%; max-width: none; }
   .document { border: 0; border-radius: 0; padding: 0; }
   .document-header { break-after: avoid; border-color: #aaa; }
@@ -700,16 +721,45 @@ body.embed-print .document { border: 0; border-radius: 0; padding: 0; }
   .source { font-size: 9pt; line-height: 1.4; }
   .source-row { break-inside: avoid; min-height: 1.4em; }
   .line-number { color: #444; border-color: #bbb; }
+  .pdf-document .document-header { display: none; }
+  .pdf-pages { display: block; margin: 0; }
+  .pdf-page-img {
+    border: 0;
+    border-radius: 0;
+    width: 100%;
+    height: auto;
+    max-height: 268mm;
+    object-fit: contain;
+    break-after: page;
+    page-break-after: always;
+  }
+  .pdf-page-img:last-child { break-after: auto; page-break-after: auto; }
 }
 """
 
 PRINT_JS = """\
 const printButton = document.querySelector("#print");
 const statusForm = document.querySelector("#print-status");
-const pdfFrame = document.querySelector("#pdf-frame");
 const queueRoot = document.querySelector("#print-queue");
+const printSheet = document.querySelector("#print-sheet");
 
 let activePrint = false;
+
+function waitForImages(container) {
+  const imgs = Array.from(container.querySelectorAll("img"));
+  return Promise.all(imgs.map((img) => {
+    if (img.complete && img.naturalWidth > 0) {
+      return typeof img.decode === "function" ? img.decode().catch(() => {}) : Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      img.addEventListener("load", () => {
+        if (typeof img.decode === "function") img.decode().catch(() => {}).finally(resolve);
+        else resolve();
+      }, { once: true });
+      img.addEventListener("error", resolve, { once: true });
+    });
+  }));
+}
 
 function markPrintedForm() {
   if (statusForm && !statusForm.dataset.submitted) {
@@ -718,63 +768,24 @@ function markPrintedForm() {
   }
 }
 
-function triggerFramePrint(frame, isPdf, onDone) {
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    activePrint = false;
-    onDone();
-  };
-  const win = frame.contentWindow;
-  if (!win) {
-    activePrint = false;
-    return;
-  }
-  win.addEventListener("afterprint", finish, { once: true });
-  const t0 = Date.now();
-  win.focus();
-  win.print();
-  if (isPdf && Date.now() - t0 > 250) {
-    finish();
-  } else {
-    window.addEventListener("focus", () => {
-      if (!finished) activePrint = false;
-    }, { once: true });
-  }
-}
-
 if (printButton) {
-  if (pdfFrame) {
-    const run = () => {
-      activePrint = true;
-      triggerFramePrint(pdfFrame, true, markPrintedForm);
-    };
-    printButton.addEventListener("click", run);
-    printButton.hidden = false;
-    if (printButton.dataset.autoPrint === "1") {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("print");
-      window.history.replaceState(null, "", url);
-      pdfFrame.addEventListener("load", () => setTimeout(run, 150), { once: true });
-    }
-  } else {
+  const triggerPreviewPrint = async () => {
+    await waitForImages(document);
     window.addEventListener("afterprint", markPrintedForm, { once: true });
-    printButton.addEventListener("click", () => window.print());
-    printButton.hidden = false;
-    if (printButton.dataset.autoPrint === "1") {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("print");
-      window.history.replaceState(null, "", url);
-      window.addEventListener("load", () => window.print(), { once: true });
-    }
+    window.print();
+  };
+  printButton.addEventListener("click", triggerPreviewPrint);
+  printButton.hidden = false;
+  if (printButton.dataset.autoPrint === "1") {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("print");
+    window.history.replaceState(null, "", url);
+    window.addEventListener("load", triggerPreviewPrint, { once: true });
   }
 }
 
-if (queueRoot) {
-  let directFrame = null;
-
-  queueRoot.addEventListener("click", (event) => {
+if (queueRoot && printSheet) {
+  queueRoot.addEventListener("click", async (event) => {
     const btn = event.target.closest(".js-print");
     if (!btn) return;
     event.preventDefault();
@@ -784,54 +795,50 @@ if (queueRoot) {
     btn.disabled = true;
     btn.textContent = "Loading…";
 
-    if (directFrame) directFrame.remove();
-    directFrame = document.createElement("iframe");
-    directFrame.id = "direct-print-frame";
-    directFrame.className = "direct-print-frame";
-    directFrame.setAttribute("aria-hidden", "true");
-
-    const isPdf = btn.dataset.printKind === "pdf";
+    const fragmentUrl = btn.dataset.fragmentUrl;
     const statusUrl = btn.dataset.statusUrl;
-    const printUrl = btn.dataset.printUrl;
 
-    const resetBtn = () => {
+    const cleanup = () => {
       btn.disabled = false;
       btn.textContent = origText;
-    };
-
-    const onPrinted = async () => {
-      resetBtn();
-      if (statusUrl) {
-        try {
-          await fetch(statusUrl, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "Content-Type": "application/x-www-form-urlencoded",
-              "X-Requested-With": "fetch",
-            },
-            body: "printed=1",
-          });
-          window.location.reload();
-        } catch (_) {}
-      }
-    };
-
-    directFrame.addEventListener("load", () => {
-      const delay = isPdf ? 200 : 50;
-      setTimeout(() => {
-        resetBtn();
-        triggerFramePrint(directFrame, isPdf, onPrinted);
-      }, delay);
-    }, { once: true });
-
-    directFrame.addEventListener("error", () => {
+      printSheet.innerHTML = "";
       activePrint = false;
-      resetBtn();
-    }, { once: true });
+    };
 
-    directFrame.src = printUrl;
-    document.body.appendChild(directFrame);
+    try {
+      const resp = await fetch(fragmentUrl, { credentials: "same-origin" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      printSheet.innerHTML = await resp.text();
+      await waitForImages(printSheet);
+
+      let handled = false;
+      const afterDialog = async () => {
+        if (handled) return;
+        handled = true;
+        cleanup();
+        if (statusUrl) {
+          try {
+            await fetch(statusUrl, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: {
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Requested-With": "fetch",
+              },
+              body: "printed=1",
+            });
+            window.location.reload();
+          } catch (_) {}
+        }
+      };
+
+      window.addEventListener("afterprint", afterDialog, { once: true });
+      btn.textContent = origText;
+      btn.disabled = false;
+      window.print();
+    } catch (_) {
+      cleanup();
+    }
   });
 
   const filterInput = document.querySelector("#team");
@@ -1004,9 +1011,6 @@ def print_queue_page(ps, query_str=""):
             tuser = html.escape(j.get("team") or "")
             team_cell = (f'<span class="team-name">{tname}</span><span class="team-user">{tuser}</span>'
                          if tname != tuser else f'<span class="team">{tuser}</span>')
-            has_src = ps.source(jid) is not None and j.get("kind") != "pdf"
-            direct_url = f"/print/{jid}?embed=1" if has_src else f"/print/{jid}.pdf"
-            direct_kind = "text" if has_src else "pdf"
             entries.append(f"""
             <tr>
               <td><a class="filename" href="/print/{jid}{suffix}">{fname}</a></td>
@@ -1020,7 +1024,7 @@ def print_queue_page(ps, query_str=""):
               <td class="action">
                 <div class="row-actions">
                   <button class="button small{print_class} js-print" type="button"
-                    data-job-id="{jid}" data-print-url="{direct_url}" data-print-kind="{direct_kind}"
+                    data-job-id="{jid}" data-fragment-url="/print/{jid}?fragment=1"
                     data-status-url="/print/{jid}/status{suffix}"
                     aria-label="{print_label} {fname} from {tuser}">{print_label}</button>
                   <form method="post" action="/print/{jid}/status{suffix}">
@@ -1079,7 +1083,8 @@ def print_queue_page(ps, query_str=""):
       </div>
       {results}
       {pagination}
-    </section>""",
+    </section>
+    <div id="print-sheet" class="print-sheet" aria-hidden="true"></div>""",
         tools=tools,
         script='<script src="/print/print.js" defer></script>',
     )
@@ -1092,7 +1097,7 @@ def print_preview_page(ps, jid, query_str=""):
     fields = parse_qs(query_str, keep_blank_values=True, max_num_fields=12)
     one = lambda k: (fields.get(k, [""])[0] if len(fields.get(k, [])) == 1 else "")
     auto_print = one("print") == "1"
-    embed = one("embed") == "1"
+    fragment = one("fragment") == "1"
     back_q = _queue_query(
         one("team").strip()[:64],
         one("status").strip() if one("status").strip() in ("pending", "printed") else "all",
@@ -1135,29 +1140,25 @@ def print_preview_page(ps, jid, query_str=""):
             for idx, line in enumerate(lines, start=1)
         ]
         gutter = " wide-gutter" if len(lines) >= 10000 else ""
+        doc_cls = "document"
         body_html = f'<div class="source{gutter}" aria-label="Source code">{"".join(listing)}</div>'
         btn_label = "Print code"
     else:
-        body_html = f'<iframe id="pdf-frame" class="pdf-viewer" src="/print/{jid}.pdf" title="{html.escape(fname)}"></iframe>'
+        doc_cls = "document pdf-document"
+        imgs = [
+            f'<img class="pdf-page-img" src="/print/{jid}/page/{n}.png" alt="{html.escape(fname)} page {n} of {pages}">'
+            for n in range(1, max(1, int(pages)) + 1)
+        ]
+        body_html = f'<div class="pdf-pages">{"".join(imgs)}</div>'
         btn_label = "Print PDF"
 
-    if embed and src is not None:
-        return f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <title>{html.escape(fname)} · ACPC Print</title>
-  <link rel="stylesheet" href="/print/style.css">
-</head>
-<body class="embed-print">
-  <main class="shell">
-    <article class="document" aria-label="Printable document">
-      {header_dl}
-      {body_html}
-    </article>
-  </main>
-</body>
-</html>"""
+    article_html = f"""<article class="{doc_cls}" aria-label="Printable document">
+        {header_dl}
+        {body_html}
+      </article>"""
+
+    if fragment:
+        return article_html
 
     return _print_layout(
         f"{fname} · ACPC Print",
@@ -1178,10 +1179,7 @@ def print_preview_page(ps, jid, query_str=""):
           <noscript><span>Use your browser’s Print command.</span></noscript>
         </div>
       </nav>
-      <article class="document" aria-label="Printable document">
-        {header_dl}
-        {body_html}
-      </article>
+      {article_html}
     </section>""",
         script='<script src="/print/print.js" defer></script>',
     )
@@ -1564,14 +1562,13 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
             self.end_headers()
             self.wfile.write(data)
 
-        def print_headers(self, allow_frame=False, embed_html=False):
-            if embed_html:
-                csp = "default-src 'none'; style-src 'self'; frame-ancestors 'self'; base-uri 'none'"
-            elif allow_frame:
-                csp = "frame-ancestors 'self'"
-            else:
-                csp = ("default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; "
-                       "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+        def print_headers(self, allow_frame=False):
+            csp = (
+                "frame-ancestors 'self'"
+                if allow_frame else
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+                "connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+            )
             return [
                 ("X-Content-Type-Options", "nosniff"),
                 ("Referrer-Policy", "same-origin"),
@@ -1617,9 +1614,15 @@ def make_handler(auth, teams, store, teamlist=None, prints=None, metrics_from=()
                     if page is None:
                         return self.raw(404, "text/html; charset=utf-8",
                                         print_error_page("Print job not found.").encode(), self.print_headers())
-                    is_embed = "embed=1" in query.split("&")
-                    self.raw(200, "text/html; charset=utf-8", page.encode(),
-                             self.print_headers(embed_html=is_embed))
+                    self.raw(200, "text/html; charset=utf-8", page.encode(), self.print_headers())
+                return
+            m = re.fullmatch(r"/print/(\d+)/page/(\d+)\.png", path)
+            if m:
+                if self.staff():
+                    png = prints.pdf_page_png(int(m.group(1)), int(m.group(2)))
+                    if png is None:
+                        return self.err(404, "not_found", "No such page.")
+                    self.raw(200, "image/png", png, self.print_headers())
                 return
             m = re.fullmatch(r"/print/(\d+)\.pdf", path)
             if m:
