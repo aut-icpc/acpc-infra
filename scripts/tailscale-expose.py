@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_INVENTORY = REPO_ROOT / "inventory" / "hosts.yml"
@@ -74,7 +75,99 @@ def ts_cmd(socket_path: Path | None, *args: str) -> list[str]:
     return cmd
 
 
-def start_userspace_tailscaled(state_dir: Path, hostname: str) -> tuple[subprocess.Popen[bytes], Path, Path]:
+def sanitize_proxy_url(url: str) -> str:
+    """Return proxy URL with any embedded credentials redacted for safe logging."""
+    parsed = urlparse(url)
+    if parsed.username or parsed.password:
+        host = parsed.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port else ""
+        return f"{parsed.scheme}://***@{host}{port}{parsed.path}"
+    return url
+
+
+def build_tailscaled_env(
+    proxy_override: str | None,
+    *,
+    direct_udp: bool,
+    no_proxy_hosts: list[str],
+) -> tuple[dict[str, str], str | None, bool]:
+    """Build environment for userspace tailscaled honoring shell proxy variables.
+
+    Go's net/http / tshttpproxy uses HTTP_PROXY/HTTPS_PROXY (not ALL_PROXY), and
+    Tailscale's magicsock uses direct UDP for peers unless TS_DEBUG_ALWAYS_USE_DERP=true.
+    When any proxy is active we normalize HTTP(S)_PROXY, bypass loopback/campus targets
+    via NO_PROXY, and force DERP-over-HTTPS so all Tailscale traffic traverses the proxy.
+    """
+    env = os.environ.copy()
+    if proxy_override == "":
+        for key in (
+            "HTTP_PROXY",
+            "http_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "ALL_PROXY",
+            "all_proxy",
+            "TS_DEBUG_ALWAYS_USE_DERP",
+        ):
+            env.pop(key, None)
+        return env, None, False
+
+    https_proxy = (
+        proxy_override
+        or env.get("HTTPS_PROXY")
+        or env.get("https_proxy")
+        or env.get("ALL_PROXY")
+        or env.get("all_proxy")
+        or env.get("HTTP_PROXY")
+        or env.get("http_proxy")
+    )
+    http_proxy = (
+        proxy_override
+        or env.get("HTTP_PROXY")
+        or env.get("http_proxy")
+        or env.get("ALL_PROXY")
+        or env.get("all_proxy")
+        or env.get("HTTPS_PROXY")
+        or env.get("https_proxy")
+    )
+    active_proxy = https_proxy or http_proxy
+    if not active_proxy:
+        return env, None, False
+
+    if https_proxy:
+        env["HTTPS_PROXY"] = https_proxy
+        env["https_proxy"] = https_proxy
+    if http_proxy:
+        env["HTTP_PROXY"] = http_proxy
+        env["http_proxy"] = http_proxy
+    if proxy_override:
+        env["ALL_PROXY"] = proxy_override
+        env["all_proxy"] = proxy_override
+
+    existing_no_proxy = env.get("NO_PROXY") or env.get("no_proxy") or ""
+    entries: list[str] = [e.strip() for e in existing_no_proxy.split(",") if e.strip()]
+    for host in ("127.0.0.1", "localhost", "::1", *no_proxy_hosts):
+        if host and host not in entries:
+            entries.append(host)
+    merged_no_proxy = ",".join(entries)
+    env["NO_PROXY"] = merged_no_proxy
+    env["no_proxy"] = merged_no_proxy
+
+    force_derp = not direct_udp
+    if force_derp:
+        env["TS_DEBUG_ALWAYS_USE_DERP"] = "true"
+    else:
+        env.pop("TS_DEBUG_ALWAYS_USE_DERP", None)
+    return env, active_proxy, force_derp
+
+
+def start_userspace_tailscaled(
+    state_dir: Path,
+    hostname: str,
+    env: dict[str, str],
+) -> tuple[subprocess.Popen[bytes], Path, Path]:
     """Start an unprivileged, no-TUN userspace tailscaled child process (no root, no systemd)."""
     if not shutil.which("tailscaled") or not shutil.which("tailscale"):
         sys.exit(
@@ -82,6 +175,7 @@ def start_userspace_tailscaled(state_dir: Path, hostname: str) -> tuple[subproce
             "Install the package (no need to enable the systemd daemon):\n"
             "  sudo pacman -S tailscale"
         )
+    state_dir = state_dir.resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(state_dir, 0o700)
     run_dir = Path(tempfile.mkdtemp(prefix="acpc-ts-"))
@@ -94,12 +188,14 @@ def start_userspace_tailscaled(state_dir: Path, hostname: str) -> tuple[subproce
         [
             "tailscaled",
             "--tun=userspace-networking",
+            f"--statedir={state_dir}",
             f"--state={state_file}",
             f"--socket={sock_path}",
             "--port=0",
         ],
         stdout=log_fh,
         stderr=log_fh,
+        env=env,
         start_new_session=True,
     )
     log_fh.close()
@@ -227,14 +323,41 @@ async def serve_all(args: argparse.Namespace) -> int:
         ])
 
     use_userspace = args.no_daemon or (not args.use_system_daemon and not SYSTEM_SOCKET.exists())
+    proxy_override = "" if args.no_proxy else args.proxy
+    ts_env, active_proxy, force_derp = build_tailscaled_env(
+        proxy_override,
+        direct_udp=args.direct_udp,
+        no_proxy_hosts=[acm1, acm5],
+    )
+
+    if active_proxy:
+        parsed_proxy = urlparse(active_proxy)
+        proxy_desc = sanitize_proxy_url(active_proxy)
+        if parsed_proxy.hostname and parsed_proxy.port and not check_tcp_reachable(parsed_proxy.hostname, parsed_proxy.port):
+            print(f"Warning: proxy {proxy_desc} is not reachable on TCP.", file=sys.stderr)
+    else:
+        proxy_desc = None
 
     if args.dry_run:
         mode_desc = "userspace tailscaled (no systemd daemon)" if use_userspace else "system tailscaled daemon"
         print(f"Dry run ({mode_desc}) — services that would be exposed over Tailscale:")
+        if proxy_desc:
+            derp_note = " + TS_DEBUG_ALWAYS_USE_DERP=true (all peer/DERP traffic via proxy)" if force_derp else " (direct UDP allowed)"
+            print(f"  Proxy: {proxy_desc}{derp_note}")
+            print(f"  NO_PROXY: {ts_env.get('NO_PROXY', '')}")
+        else:
+            print("  Proxy: none (direct)")
         for label, host, port, ts_port, mode, path_hint in services:
             reachable = "ok" if check_tcp_reachable(host, port) else "UNREACHABLE"
             print(f"  {label}: {host}:{port} [{reachable}] -> tailscale --{mode}={ts_port} {path_hint}")
         return 0
+
+    if not use_userspace and proxy_desc:
+        print(
+            f"Warning: shell proxy ({proxy_desc}) is set, but the system tailscaled daemon does not inherit\n"
+            "shell environment variables. Re-run with --no-daemon to route Tailscale traffic through your proxy.",
+            file=sys.stderr,
+        )
 
     ts_proc: subprocess.Popen[bytes] | None = None
     sock_path: Path | None = None
@@ -249,7 +372,10 @@ async def serve_all(args: argparse.Namespace) -> int:
 
     try:
         if use_userspace:
-            ts_proc, sock_path, run_dir = start_userspace_tailscaled(args.state_dir, args.hostname)
+            if proxy_desc:
+                derp_note = " (DERP-only via proxy; direct UDP disabled)" if force_derp else " (controlplane/DERP via proxy; direct UDP enabled)"
+                print(f"Routing Tailscale traffic through proxy {proxy_desc}{derp_note}.", flush=True)
+            ts_proc, sock_path, run_dir = start_userspace_tailscaled(args.state_dir, args.hostname, ts_env)
 
         dns_name, ipv4, has_certs = check_tailscale(sock_path)
         if not args.tcp and not has_certs:
@@ -326,6 +452,12 @@ def main() -> int:
     ap.add_argument("--ssh", action="store_true", help="Also forward SSH to vm.acm1 (2221) and vm.acm5 (2225)")
     ap.add_argument("--acm1-ssh-port", type=int, default=2221, help="Tailscale TCP port for vm.acm1 SSH with --ssh")
     ap.add_argument("--acm5-ssh-port", type=int, default=2225, help="Tailscale TCP port for vm.acm5 SSH with --ssh")
+    ap.add_argument("--proxy", default=None,
+                    help="Override proxy URL for Tailscale traffic (default: inherit HTTPS_PROXY/HTTP_PROXY/ALL_PROXY)")
+    ap.add_argument("--no-proxy", action="store_true",
+                    help="Ignore shell proxy environment variables and connect directly")
+    ap.add_argument("--direct-udp", action="store_true",
+                    help="Allow direct UDP peer connections even when a proxy is configured (by default DERP-over-HTTPS is forced so all traffic traverses the proxy)")
     ap.add_argument("--dry-run", action="store_true", help="Check inventory and campus reachability without calling tailscale")
     args = ap.parse_args()
     return asyncio.run(serve_all(args))
